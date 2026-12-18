@@ -26,6 +26,14 @@ class Player {
     this.socket = null;
     this.room = null;
     this.graceTimer = null; // 재접속 유예 타이머
+    this.graceDeadline = 0; // 재접속 유예가 끝나는 시각(ms)
+    this.ip = null;
+    this.loginAt = Date.now();
+  }
+
+  attach(socket) {
+    this.socket = socket;
+    this.ip = (socket.remoteAddress || '').replace(/^::ffff:/, '');
   }
 
   get connected() {
@@ -61,6 +69,7 @@ class Room {
     this.turnDeadline = 0; // 시계가 흐르는 중일 때 마감 시각(ms)
     this.turnRemaining = 0; // 시계가 멈춰 있을 때 남은 시간(ms)
     this.onTurnTimeout = null; // 서버가 채워 넣는다
+    this.log = () => {}; // 서버가 채워 넣는다
   }
 
   get playing() {
@@ -166,6 +175,7 @@ class Room {
       black: this.playerOf(BLACK).info(),
       white: this.playerOf(WHITE).info(),
     };
+    this.log(`[start] room ${this.id} black=${players.black.name} white=${players.white.name}`);
     for (const p of this.players) {
       p.send('game_start', { roomId: this.id, players, timeLimit: this.turnMs, ...this.stateFor(p) });
     }
@@ -180,7 +190,36 @@ class Room {
       reason, // 'normal' | 'resign' | 'disconnect' | 'timeout'
       score: this.game.score(),
     };
+    this.log(
+      `[over] room ${this.id} winner=${this.result.winnerName} reason=${reason} ` +
+        `${this.result.score.black}:${this.result.score.white} moves=${this.game.moveCount}`,
+    );
     this.broadcast('game_over', this.result);
+  }
+
+  /** 관리용 상태 조회 */
+  snapshot() {
+    const g = this.game;
+    const name = (c) => this.playerOf(c)?.name ?? null;
+    return {
+      id: this.id,
+      title: this.title,
+      status: this.status,
+      players: this.players.map((p) => p.name),
+      game: g
+        ? {
+            over: g.over,
+            black: name(BLACK),
+            white: name(WHITE),
+            score: g.score(),
+            moves: g.moveCount,
+            turn: g.over ? 0 : g.turn,
+            turnTimeLeft: this.turnTimeLeft(),
+            clockRunning: !!this.turnTimer,
+            result: this.result,
+          }
+        : null,
+    };
   }
 }
 
@@ -190,8 +229,11 @@ export class OthelloServer {
    * @param {number} [opts.turnSeconds=30]      한 수당 제한시간
    * @param {number} [opts.reconnectSeconds=30] 대국 중 끊겼을 때 재접속을 기다리는 시간
    */
-  constructor({ log = console.log, turnSeconds = 30, reconnectSeconds = 30 } = {}) {
+  constructor({ log = console.log, turnSeconds = 30, reconnectSeconds = 30, adminPort = null } = {}) {
     this.log = log;
+    this.startedAt = Date.now();
+    this.adminPort = adminPort;
+    this.admin = null;
     this.turnMs = Math.round(turnSeconds * 1000);
     this.reconnectMs = Math.round(reconnectSeconds * 1000);
     this.sockets = new Set();
@@ -201,21 +243,57 @@ export class OthelloServer {
     this.server = net.createServer((socket) => this.onConnection(socket));
   }
 
-  listen(port = 9000, host = '0.0.0.0') {
-    return new Promise((resolve) => {
-      this.server.listen(port, host, () => resolve(this.server.address()));
-    });
+  async listen(port = 9000, host = '0.0.0.0') {
+    await new Promise((resolve) => this.server.listen(port, host, resolve));
+    if (this.adminPort != null) {
+      // 상태 조회용. 서버 안(127.0.0.1)에서만 접속된다. 연결하면 JSON 한 줄을 주고 끊는다.
+      this.admin = net.createServer((s) => {
+        s.on('error', () => {});
+        s.end(JSON.stringify(this.snapshot()) + '\n');
+      });
+      await new Promise((resolve) => this.admin.listen(this.adminPort, '127.0.0.1', resolve));
+    }
+    return this.server.address();
+  }
+
+  get adminAddress() {
+    return this.admin?.address() ?? null;
   }
 
   close() {
     for (const room of this.rooms.values()) room.stopClock();
     for (const p of this.sessions.values()) clearTimeout(p.graceTimer);
     for (const s of this.sockets) s.destroy();
-    return new Promise((resolve) => this.server.close(() => resolve()));
+    const closing = [new Promise((resolve) => this.server.close(() => resolve()))];
+    if (this.admin) closing.push(new Promise((resolve) => this.admin.close(() => resolve())));
+    return Promise.all(closing);
+  }
+
+  /** 접속자·방·대국 현황 */
+  snapshot() {
+    const now = Date.now();
+    const players = [...this.sessions.values()].map((p) => ({
+      id: p.id,
+      name: p.name,
+      ip: p.ip,
+      loginAt: p.loginAt,
+      connected: p.connected,
+      reconnectLeft: p.connected ? 0 : Math.max(0, p.graceDeadline - now),
+      room: p.room ? { id: p.room.id, title: p.room.title } : null,
+      color: p.room?.colors.has(p) ? (p.room.colors.get(p) === BLACK ? 'black' : 'white') : null,
+    }));
+    return {
+      now,
+      startedAt: this.startedAt,
+      connections: this.sockets.size, // 로그인 전 소켓 포함
+      players,
+      rooms: [...this.rooms.values()].map((r) => r.snapshot()),
+    };
   }
 
   newRoom(title) {
     const room = new Room(nextRoomId++, title, this.turnMs);
+    room.log = this.log;
     room.onTurnTimeout = (r) => {
       this.log(`[timeout] room ${r.id}`);
       r.finish(opponentOf(r.game.turn), 'timeout');
@@ -268,6 +346,7 @@ export class OthelloServer {
     if (room?.playing) {
       // 대국 중이면 바로 기권시키지 않고 재접속을 기다린다
       room.pauseClock();
+      player.graceDeadline = Date.now() + this.reconnectMs;
       room.broadcast('player_disconnected', { player: player.info(), reconnectTimeLimit: this.reconnectMs });
       player.graceTimer = setTimeout(() => {
         player.graceTimer = null;
@@ -327,9 +406,10 @@ export class OthelloServer {
       return;
     }
     const player = new Player(name);
-    player.socket = conn.socket;
+    player.attach(conn.socket);
     conn.player = player;
     this.sessions.set(player.token, player);
+    this.log(`[login] #${player.id} ${name} ${player.ip}`);
     player.send('login_ok', { playerId: player.id, name, token: player.token });
   }
 
@@ -345,7 +425,7 @@ export class OthelloServer {
     const old = player.socket;
     clearTimeout(player.graceTimer);
     player.graceTimer = null;
-    player.socket = conn.socket;
+    player.attach(conn.socket);
     conn.player = player;
     if (old && old !== conn.socket) old.destroy();
     this.log(`[reconn] #${player.id} ${player.name}`);
@@ -457,6 +537,7 @@ export class OthelloServer {
   // ---------- 방 입퇴장 ----------
 
   joinRoom(player, room) {
+    this.log(`[join] #${player.id} ${player.name} -> room ${room.id} "${room.title}"`);
     room.players.push(player);
     player.room = room;
     player.send('room_joined', room.summary());
@@ -468,6 +549,7 @@ export class OthelloServer {
     const room = player.room;
     if (!room) return;
     player.room = null;
+    this.log(`[leave] #${player.id} ${player.name} <- room ${room.id} (${reason})`);
 
     // 대국 중 이탈 = 패배
     if (room.playing && room.colors.has(player)) {

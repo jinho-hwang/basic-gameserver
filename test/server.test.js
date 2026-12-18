@@ -239,3 +239,62 @@ test('패킷이 여러 조각으로 나뉘어 와도 처리된다', async () => 
   assert.equal((await c.next('login_ok')).name, '조각');
   c.close();
 });
+
+test('상태 조회 포트: 접속자·방·대국 현황', async () => {
+  const st = new OthelloServer({ log: () => {}, adminPort: 0 });
+  const sp = (await st.listen(0, '127.0.0.1')).port;
+  const { address, port: ap } = st.adminAddress;
+  assert.equal(address, '127.0.0.1'); // 외부에서는 접속할 수 없다
+
+  const fetchStatus = () =>
+    new Promise((resolve, reject) => {
+      const s = net.connect(ap, '127.0.0.1');
+      let buf = '';
+      s.on('data', (d) => (buf += d));
+      s.on('end', () => resolve(JSON.parse(buf)));
+      s.on('error', reject);
+    });
+
+  let snap = await fetchStatus();
+  assert.equal(snap.players.length, 0);
+  assert.equal(snap.rooms.length, 0);
+
+  const a = await login('상태A', sp);
+  const b = await login('상태B', sp);
+  const lurker = await connect(sp); // 로그인 안 한 연결
+  a.send('quick_match');
+  await a.next('room_joined');
+  b.send('quick_match');
+  await Promise.all([a.next('game_start'), b.next('game_start')]);
+  a.send('move', { x: 3, y: 2 });
+  await b.next('moved');
+
+  snap = await fetchStatus();
+  assert.equal(snap.connections, 3);
+  assert.deepEqual(snap.players.map((p) => p.name).sort(), ['상태A', '상태B']);
+  const pa = snap.players.find((p) => p.name === '상태A');
+  assert.equal(pa.connected, true);
+  assert.equal(pa.ip, '127.0.0.1');
+  assert.equal(pa.color, 'black');
+  assert.equal(snap.rooms.length, 1);
+  const g = snap.rooms[0].game;
+  assert.equal(snap.rooms[0].status, 'playing');
+  assert.equal(g.black, '상태A');
+  assert.equal(g.white, '상태B');
+  assert.equal(g.moves, 1);
+  assert.equal(g.turn, 2);
+  assert.deepEqual(g.score, { black: 4, white: 1 });
+
+  // 끊기면 재접속 대기로 보인다
+  b.close();
+  await a.next('player_disconnected');
+  snap = await fetchStatus();
+  const pb = snap.players.find((p) => p.name === '상태B');
+  assert.equal(pb.connected, false);
+  assert.ok(pb.reconnectLeft > 0);
+  assert.equal(snap.rooms[0].game.clockRunning, false);
+
+  a.close();
+  lurker.close();
+  await st.close();
+});

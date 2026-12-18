@@ -9,11 +9,13 @@ const server = new OthelloServer({
   log,
   turnSeconds: Number(process.env.TURN_SECONDS ?? 30),
   reconnectSeconds: Number(process.env.RECONNECT_SECONDS ?? 30),
+  adminPort: Number(process.env.ADMIN_PORT ?? 9001), // 127.0.0.1 전용 상태 조회 포트
 });
 const addr = await server.listen(port, host);
 log(
   `Othello server listening on ${addr.address}:${addr.port} ` +
-    `(turn ${server.turnMs / 1000}s, reconnect ${server.reconnectMs / 1000}s)`,
+    `(turn ${server.turnMs / 1000}s, reconnect ${server.reconnectMs / 1000}s, ` +
+    `status on 127.0.0.1:${server.adminAddress.port})`,
 );
 
 const shutdown = async () => {

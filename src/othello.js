@@ -26,6 +26,7 @@ export class OthelloGame {
     this.turn = BLACK; // 흑 선공
     this.over = false;
     this.lastMove = null;
+    this.moveCount = 0;
   }
 
   static inBounds(x, y) {
@@ -91,6 +92,7 @@ export class OthelloGame {
     this.board[y][x] = color;
     for (const [fx, fy] of flips) this.board[fy][fx] = color;
     this.lastMove = [x, y];
+    this.moveCount++;
 
     const opp = opponentOf(color);
     let passed = null;

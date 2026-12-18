@@ -41,7 +41,19 @@ This runs the tests, uploads `package.json`, `src/` and `deploy/run.sh` to `~/ot
 | Node | `~/.local/node` (v22, CentOS 7 compatible `glibc-217` build, no sudo needed) |
 | Log | `~/othello-server/logs/server.log` (copied to `.1` and truncated past 10MB) |
 | Auto start | crontab: `@reboot` on reboot, and every minute it restarts a dead process |
-| Manual control | `~/othello-server/deploy/run.sh restart` / `stop` |
+| Manual control | `~/othello-server/deploy/run.sh restart` / `stop` / `status` |
+
+### Checking who is connected
+
+```powershell
+ssh -i ~/.ssh/basic_deploy basic@117.52.74.208 othello-server/deploy/run.sh status
+```
+
+Shows the logged-in players (nickname, IP, login time, room and color, and seconds left to reconnect if they dropped) and the rooms and games in progress (black/white, score, moves, whose turn and time left).
+
+- Add `-t` to ssh and `--watch` to the end to refresh every 2 seconds (Ctrl+C to quit).
+- `--json` gives the raw data.
+- The data comes from a status port (`ADMIN_PORT`, default 9001) that only listens on 127.0.0.1 inside the server, so it can't be reached from outside.
 
 To watch the log:
 

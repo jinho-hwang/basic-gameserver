@@ -3,6 +3,7 @@
 #   run.sh           start it if it is not running (crontab)
 #   run.sh restart   restart it (after a deploy)
 #   run.sh stop      stop it
+#   run.sh status    show players, rooms and games (--watch refreshes, --json for raw data)
 APP="$HOME/othello-server"
 export PATH="$HOME/.local/node/bin:$PATH"
 export PORT="${PORT:-9000}"
@@ -43,5 +44,6 @@ start() {
 case "$1" in
     stop) stop ;;
     restart) stop; start ;;
+    status) shift; cd "$APP" && exec node src/status.js "$@" ;;
     *) start ;;
 esac
