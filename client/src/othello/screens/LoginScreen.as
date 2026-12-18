@@ -39,29 +39,34 @@ package othello.screens {
             nameIn.y = 525;
             addChild(nameIn);
 
-            var label2:TextField = Theme.text("서버 주소", 30, Theme.SUB);
-            label2.x = 80;
-            label2.y = 650;
-            addChild(label2);
-            serverIn = new InputField(560, 92, server, 60);
-            serverIn.x = 80;
-            serverIn.y = 695;
-            addChild(serverIn);
+            // 서버 주소 칸은 개발용 빌드에서만 보인다(릴리스는 Main.DEFAULT_SERVER 고정)
+            var y:Number = 680;
+            if (Main.DEV) {
+                var label2:TextField = Theme.text("서버 주소 (개발용)", 30, Theme.SUB);
+                label2.x = 80;
+                label2.y = 650;
+                addChild(label2);
+                serverIn = new InputField(560, 92, server, 60);
+                serverIn.x = 80;
+                serverIn.y = 695;
+                addChild(serverIn);
+                y = 850;
+            }
 
             connectBtn = new Button("접속", 560, 112, submit);
             connectBtn.x = 80;
-            connectBtn.y = 850;
+            connectBtn.y = y;
             addChild(connectBtn);
 
             statusTf = Theme.text(status, 28, Theme.DANGER, false, 560, "center");
             statusTf.x = 80;
-            statusTf.y = 1000;
+            statusTf.y = y + 150;
             addChild(statusTf);
         }
 
         public function fill(name:String, server:String):void {
             nameIn.value = name;
-            serverIn.value = server;
+            if (serverIn) serverIn.value = server;
         }
 
         public function submit():void {
@@ -70,7 +75,7 @@ package othello.screens {
                 setStatus("닉네임을 입력하세요", true);
                 return;
             }
-            var server:String = trim(serverIn.value) || Main.DEFAULT_SERVER;
+            var server:String = (serverIn ? trim(serverIn.value) : "") || Main.DEFAULT_SERVER;
             var host:String = server;
             var port:int = 9000;
             var i:int = server.lastIndexOf(":");

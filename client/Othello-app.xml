@@ -3,8 +3,8 @@
     <id>com.example.othello</id>
     <filename>Othello</filename>
     <name>Othello</name>
-    <versionNumber>0.4.0</versionNumber>
-    <versionLabel>0.4.0-demo</versionLabel>
+    <versionNumber>0.4.1</versionNumber>
+    <versionLabel>0.4.1-demo</versionLabel>
 
     <icon>
         <image36x36>icons/icon36.png</image36x36>

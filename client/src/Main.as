@@ -38,6 +38,9 @@ package {
     [SWF(width="720", height="1280", frameRate="60", backgroundColor="#12261E")]
     public class Main extends Sprite {
         /** 기본 접속 서버(Basic 서버). 로그인 화면에서 바꿀 수 있다. */
+        /** 개발용 빌드(-Release 없이)면 true. 릴리스에서는 서버 주소를 고칠 수 없다. */
+        public static const DEV:Boolean = CONFIG::DEV;
+
         public static const DEFAULT_SERVER:String = "basic-games.com:9443";
         /** 예전 버전 기본값(평문). 저장된 값이 이것이면 새 기본값(TLS)으로 바꾼다. */
         private static const OLD_SERVERS:Array = ["117.52.74.208:9000"];
@@ -132,7 +135,7 @@ package {
         }
 
         private function showLogin(status:String):void {
-            var saved:String = prefs.data.server;
+            var saved:String = DEV ? prefs.data.server : null;
             if (!saved || OLD_SERVERS.indexOf(saved) >= 0) saved = DEFAULT_SERVER;
             setScreen(new LoginScreen(this, prefs.data.name || "", saved, status));
         }
@@ -456,6 +459,7 @@ package {
                 botMode = opt.mode || "quick";
                 botLevel = opt.level || null;
                 LoginScreen(screen).fill(opt.bot, host + ":" + port);
+                if (botShot) saveShot(botShot.replace(/\.png$/i, "-login.png"));
                 LoginScreen(screen).submit();
             } else if (opt.host && screen is LoginScreen) {
                 LoginScreen(screen).fill(prefs.data.name || "", host + ":" + port);

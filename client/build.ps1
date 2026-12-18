@@ -41,6 +41,7 @@ $debug = if ($Release) { "false" } else { "true" }
     "-source-path=$root\src" `
     "-output=$bin\Othello.swf" `
     "-debug=$debug" `
+    "-define=CONFIG::DEV,$debug" `
     "-swf-version=51" `
     "$root\src\Main.as"
 if ($LASTEXITCODE -ne 0) { throw "컴파일 실패" }

@@ -77,3 +77,9 @@ adl runs only one instance per app ID. For two bots, copy `Othello-app.xml`, cha
 - Default server: `basic-games.com:9443` (TLS, `SecureSocket`).
 - **A domain name gets TLS; an IP address or `localhost` gets plain TCP** (for local development). Example: `127.0.0.1:9000` is plain.
 - If the saved address is the old default `117.52.74.208:9000`, it is switched to the new default automatically.
+
+## Server address field
+
+- **Release build (`-Release`)**: no server address field on the login screen. The app always connects to `Main.DEFAULT_SERVER` (`basic-games.com:9443`).
+- **Development build (no `-Release`)**: the "서버 주소 (개발용)" field is shown, so you can point it at a local server and so on.
+- The switch is the compile-time constant `CONFIG::DEV` (`build.ps1` sets it with `-define`).
