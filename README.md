@@ -3,6 +3,8 @@
 An Othello (Reversi) server that Adobe AIR clients reach over TCP (`flash.net.Socket`).
 It needs Node.js 20 or newer and has no external dependencies.
 
+> AIR client developers: start with the connection and data guide, [docs/CLIENT_MANUAL.md](docs/CLIENT_MANUAL.md) (Korean).
+
 ```powershell
 npm start            # port 9000, 30s per move, 30s to reconnect
 npm test

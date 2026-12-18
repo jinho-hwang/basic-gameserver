@@ -1,5 +1,7 @@
 # Othello AIR Client
 
+> Server connection and message data guide: [../docs/CLIENT_MANUAL.md](../docs/CLIENT_MANUAL.md) (Korean)
+
 An AIR client that connects to the server one level up. Written in pure AS3 (no Starling or Flex), portrait 720×1280.
 It runs on desktop (adl), Android and iOS.
 
