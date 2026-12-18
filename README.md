@@ -23,6 +23,7 @@ $env:TURN_SECONDS=20; npm start
 | `src/server.js` | Connections, lobby, rooms, games |
 | `src/index.js` | Entry point |
 | `deploy/` | Deploy to the Basic server (`deploy.sh`) and start/stop it on the server (`run.sh`) |
+| `tools/loadtest.js` | Load test (many bots connect and play) |
 | `client/` | AIR (AS3) game client. See [client/README.md](client/README.md) |
 
 ## Deployment (Basic server)
@@ -60,6 +61,17 @@ To watch the log:
 ```bash
 ssh -i ~/.ssh/basic_deploy basic@117.52.74.208 tail -f othello-server/logs/server.log
 ```
+
+## Load test
+
+```powershell
+node tools/loadtest.js --host 117.52.74.208 --port 9000 --stages 1000:60,2000:60,3800:90
+```
+
+It ramps to each connection count at `--rate` per second (default 100) and holds for the given seconds. Each bot logs in, joins a quick match and plays random moves `--think` milliseconds apart (default 1000-3000), asking for a rematch after each game.
+Every 5 seconds it prints connections, moves per second and move latency (from sending a move to receiving `moved`) p50/p95/p99.
+
+The server process can have at most 4096 files open (no sudo), so do not push past about 4,000 connections.
 
 ## Packet format
 
