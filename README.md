@@ -22,7 +22,7 @@ $env:TURN_SECONDS=20; npm start
 | `src/protocol.js` | Packet framing |
 | `src/server.js` | Connections, lobby, rooms, games |
 | `src/index.js` | Entry point |
-| `client-as3/` | Example AIR (AS3) client classes |
+| `client/` | AIR (AS3) game client. See [client/README.md](client/README.md) |
 
 ## Packet format
 
@@ -99,7 +99,7 @@ Error `code`s: `NOT_LOGGED_IN`, `ALREADY_LOGGED_IN`, `BAD_NAME`, `BAD_PACKET`, `
 5. Dropping while not in a game (lobby, waiting room) ends the session immediately. `reconnect` then returns `BAD_TOKEN`, so start again from `login`.
 6. If the server has not yet noticed the old connection dropped, a `reconnect` on a new connection still works: the old connection is closed.
 
-`client-as3/OthelloClient.as` does this automatically (retries every 2 seconds, up to 15 times).
+`client/src/othello/net/OthelloClient.as` does this automatically (retries every 2 seconds, up to 15 times).
 
 ## Example flow
 

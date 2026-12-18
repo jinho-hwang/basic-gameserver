@@ -1,4 +1,4 @@
-package {
+package othello.net {
     import flash.events.Event;
 
     public class OthelloMessageEvent extends Event {

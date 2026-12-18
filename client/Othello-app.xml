@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<application xmlns="http://ns.adobe.com/air/application/51.5">
+    <id>com.example.othello</id>
+    <filename>Othello</filename>
+    <name>Othello</name>
+    <versionNumber>0.1.0</versionNumber>
+
+    <initialWindow>
+        <content>Othello.swf</content>
+        <title>Othello</title>
+        <visible>true</visible>
+        <width>450</width>
+        <height>800</height>
+        <aspectRatio>portrait</aspectRatio>
+        <autoOrients>false</autoOrients>
+        <fullScreen>false</fullScreen>
+        <renderMode>auto</renderMode>
+        <softKeyboardBehavior>pan</softKeyboardBehavior>
+    </initialWindow>
+
+    <supportedProfiles>mobileDevice desktop extendedDesktop</supportedProfiles>
+
+    <android>
+        <manifestAdditions><![CDATA[
+            <manifest android:installLocation="auto">
+                <uses-permission android:name="android.permission.INTERNET"/>
+                <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+            </manifest>
+        ]]></manifestAdditions>
+    </android>
+
+    <iPhone>
+        <InfoAdditions><![CDATA[
+            <key>UIDeviceFamily</key>
+            <array><string>1</string><string>2</string></array>
+        ]]></InfoAdditions>
+        <requestedDisplayResolution>high</requestedDisplayResolution>
+    </iPhone>
+</application>

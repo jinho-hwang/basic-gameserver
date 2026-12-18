@@ -1,4 +1,4 @@
-package {
+package othello.net {
     import flash.events.Event;
     import flash.events.EventDispatcher;
     import flash.events.IOErrorEvent;
@@ -9,7 +9,7 @@ package {
     import flash.utils.Timer;
 
     /**
-     * 오델로 서버 접속용 AIR 클라이언트 예제.
+     * 오델로 서버 접속용 AIR 소켓 클라이언트.
      * 패킷 형식: [uint16 길이][UTF-8 JSON] = socket.writeUTF / readUTF 와 동일.
      *
      * 사용:
@@ -83,6 +83,12 @@ package {
             if (!connected) return;
             socket.writeUTF(JSON.stringify(msg));
             socket.flush();
+        }
+
+        /** 테스트용: 네트워크가 갑자기 끊긴 것처럼 소켓을 닫고 자동 재접속을 시작한다 */
+        public function simulateDrop():void {
+            if (socket && socket.connected) socket.close();
+            tryReconnect();
         }
 
         private function openSocket():void {
