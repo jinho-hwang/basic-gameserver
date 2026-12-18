@@ -38,7 +38,9 @@ package {
     [SWF(width="720", height="1280", frameRate="60", backgroundColor="#12261E")]
     public class Main extends Sprite {
         /** 기본 접속 서버(Basic 서버). 로그인 화면에서 바꿀 수 있다. */
-        public static const DEFAULT_SERVER:String = "117.52.74.208:9000";
+        public static const DEFAULT_SERVER:String = "basic-games.com:9443";
+        /** 예전 버전 기본값(평문). 저장된 값이 이것이면 새 기본값(TLS)으로 바꾼다. */
+        private static const OLD_SERVERS:Array = ["117.52.74.208:9000"];
 
         private static const ERRORS:Object = {
             BAD_NAME: "닉네임을 입력하세요",
@@ -129,7 +131,9 @@ package {
         }
 
         private function showLogin(status:String):void {
-            setScreen(new LoginScreen(this, prefs.data.name || "", prefs.data.server || DEFAULT_SERVER, status));
+            var saved:String = prefs.data.server;
+            if (!saved || OLD_SERVERS.indexOf(saved) >= 0) saved = DEFAULT_SERVER;
+            setScreen(new LoginScreen(this, prefs.data.name || "", saved, status));
         }
 
         private function showLobby():void {
@@ -168,7 +172,8 @@ package {
         }
 
         private function onConnectError(e:Event):void {
-            if (!loggedIn && screen is LoginScreen) LoginScreen(screen).setStatus("서버에 접속할 수 없습니다", true);
+            if (!loggedIn && screen is LoginScreen)
+                LoginScreen(screen).setStatus(client.secure ? "서버에 보안 연결을 할 수 없습니다" : "서버에 접속할 수 없습니다", true);
         }
 
         private function onClosed(e:Event):void {
@@ -384,7 +389,7 @@ package {
         private function botStep(m:Object):void {
             switch (m.type) {
                 case "login_ok":
-                    trace("[bot] login " + m.name);
+                    trace("[bot] login " + m.name + (client.secure ? " (tls)" : " (plain)"));
                     setTimeout(function ():void {
                         if (!(screen is LobbyScreen)) return;
                         if (botMode == "ai") LobbyScreen(screen).aiMatch();

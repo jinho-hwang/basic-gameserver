@@ -7,6 +7,8 @@
 APP="$HOME/othello-server"
 export PATH="$HOME/.local/node/bin:$PATH"
 export PORT="${PORT:-9000}"
+# Host-only settings (TLS certificate paths and so on) live in server.env, not in git
+[ -f "$APP/server.env" ] && set -a && . "$APP/server.env" && set +a
 LOG="$APP/logs/server.log"
 PIDF="$APP/server.pid"
 mkdir -p "$APP/logs"

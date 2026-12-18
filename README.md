@@ -62,6 +62,34 @@ To watch the log:
 ssh -i ~/.ssh/basic_deploy basic@117.52.74.208 tail -f othello-server/logs/server.log
 ```
 
+## TLS (encrypted connection)
+
+- Besides the plain port (9000) the server also opens a TLS port (**9443**). The protocol and game are the same; only the transport is encrypted (TLS 1.2 or later).
+- Address: `basic-games.com:9443`. The certificate is checked against the domain name, so connecting to the IP over TLS fails.
+- On the host, `~/othello-server/server.env` (not in git; `run.sh` loads it at startup) sets:
+  ```
+  TLS_PORT=9443
+  TLS_CERT=/home/data/ssl/2026/www_basic-games.com_cert.crt,/home/data/ssl/2026/www_basic-games.com_chain_cert.crt
+  TLS_KEY=/home/data/ssl/2026/www_basic-games.com.key
+  ```
+  `TLS_CERT` lists the server certificate first, then the intermediate (chain) certificate, separated by a comma.
+- **Certificate renewal:** if the files at the same path are replaced, the server picks them up within 10 minutes with no restart. If the path changes (for example `/2027/`), edit `server.env` and run `deploy/run.sh restart`.
+- If the certificate fails to load, only the TLS port stays down; the plain port keeps running (look for `[tls]` in the log).
+- The client (0.3.0 and later) connects with TLS by default. When old versions (plain 9000) are no longer in use, remove port 9000 from the firewall.
+
+## Security limits
+
+| Item | Default | Environment variable |
+|---|---|---|
+| Connection cut if not logged in within | 10 s | — |
+| Simultaneous connections per IP | 50 (generous because mobile carrier NAT shares IPs) | `MAX_CONN_PER_IP` |
+| Messages per connection per second | 30 (above this the connection is cut) | `MAX_MSG_PER_SEC` |
+| Total connections | 4000 (below the open-file limit of 4096) | — |
+
+- Only the handlers defined in the server are called, so a `type` such as `__proto__` cannot crash it.
+- An exception while handling one message is caught and logged. The process keeps running, and so do the other games.
+- Rejections show up in the log as `[deny]`. Exceptions that slip past these guards show up as `[fatal]`.
+
 ## Load test
 
 ```powershell
@@ -72,6 +100,7 @@ It ramps to each connection count at `--rate` per second (default 100) and holds
 Every 5 seconds it prints connections, moves per second and move latency (from sending a move to receiving `moved`) p50/p95/p99.
 
 The server process can have at most 4096 files open (no sudo), so do not push past about 4,000 connections.
+The live server allows only 50 connections per IP, so to load-test from one PC, restart it temporarily with `MAX_CONN_PER_IP=5000 deploy/run.sh restart`, or test against a local server.
 
 ## Packet format
 

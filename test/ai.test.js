@@ -76,7 +76,7 @@ function client(port) {
 }
 
 async function startServer() {
-  const server = new OthelloServer({ log: () => {}, aiThinkMs: [0, 0] });
+  const server = new OthelloServer({ log: () => {}, aiThinkMs: [0, 0], maxMessagesPerSecond: 10_000 });
   const port = (await server.listen(0, '127.0.0.1')).port;
   return { server, port };
 }
@@ -165,7 +165,7 @@ test('상대를 기다리는 방에 AI를 들인다', async () => {
 });
 
 test('AI 대전 중 연결이 끊기면 AI는 기다리고, 돌아오면 이어서 둔다', async () => {
-  const server = new OthelloServer({ log: () => {}, aiThinkMs: [0, 0], reconnectSeconds: 5 });
+  const server = new OthelloServer({ log: () => {}, aiThinkMs: [0, 0], reconnectSeconds: 5, maxMessagesPerSecond: 10_000 });
   const port = (await server.listen(0, '127.0.0.1')).port;
   const a = await client(port);
   a.send('login', { name: '끊김' });

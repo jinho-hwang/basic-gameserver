@@ -5,6 +5,7 @@ package othello.net {
     import flash.events.ProgressEvent;
     import flash.events.SecurityErrorEvent;
     import flash.events.TimerEvent;
+    import flash.net.SecureSocket;
     import flash.net.Socket;
     import flash.utils.Timer;
 
@@ -20,7 +21,8 @@ package othello.net {
      *   c.addEventListener(Event.CONNECT, function(e:Event):void {
      *       if (!c.isReconnecting) c.send({type: "login", name: "player1"});
      *   });
-     *   c.connect("127.0.0.1", 9000);
+     *   c.connect("basic-games.com", 9443);   // 도메인이면 TLS(SecureSocket)로 암호화
+     *   c.connect("127.0.0.1", 9000);         // IP/localhost는 평문(로컬 개발용)
      *   c.send({type: "quick_match"});
      *   c.send({type: "move", x: 3, y: 2});
      *
@@ -40,6 +42,9 @@ package othello.net {
 
         public var autoReconnect:Boolean = true;
 
+        /** 지금 연결이 TLS(암호화)인지 */
+        public var secure:Boolean = false;
+
         private var socket:Socket;
         private var pendingLength:int = -1; // 길이 헤더는 읽었는데 본문이 덜 온 경우
         private var host:String;
@@ -57,10 +62,22 @@ package othello.net {
         public function connect(host:String, port:int):void {
             this.host = host;
             this.port = port;
+            secure = useTls(host);
             closingByUser = false;
             reconnecting = false;
             token = null;
             openSocket();
+        }
+
+        /**
+         * 도메인 이름이면 TLS로 접속한다. 인증서는 도메인 이름으로 검증되므로 IP로는 TLS 검증이 되지 않는다.
+         * IP 주소나 localhost는 평문(로컬 개발·테스트용).
+         */
+        public static function useTls(host:String):Boolean {
+            if (host == "localhost") return false;
+            if (/^[0-9.]+$/.test(host)) return false;   // IPv4
+            if (host.indexOf(":") >= 0) return false;   // IPv6
+            return SecureSocket.isSupported;
         }
 
         /** 사용자가 직접 끊는 경우. 자동 재접속하지 않는다. */
@@ -101,7 +118,7 @@ package othello.net {
                 try { socket.close(); } catch (e:Error) {}
             }
             pendingLength = -1;
-            socket = new Socket();
+            socket = secure ? new SecureSocket() : new Socket();
             socket.addEventListener(Event.CONNECT, onConnect);
             socket.addEventListener(Event.CLOSE, onClose);
             socket.addEventListener(IOErrorEvent.IO_ERROR, onError);

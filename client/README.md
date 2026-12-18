@@ -70,3 +70,9 @@ adl Othello-app.xml bin -- --bot <name> --port 9000 --shot D:\out.png [--drop-at
 - `--mode quick|ai|wait`: quick match (default) / lobby AI match / create a room and accept the AI offer after 15 seconds
 
 adl runs only one instance per app ID. For two bots, copy `Othello-app.xml`, change its `<id>`, and use the copy for the second one.
+
+## Connecting over TLS
+
+- Default server: `basic-games.com:9443` (TLS, `SecureSocket`).
+- **A domain name gets TLS; an IP address or `localhost` gets plain TCP** (for local development). Example: `127.0.0.1:9000` is plain.
+- If the saved address is the old default `117.52.74.208:9000`, it is switched to the new default automatically.

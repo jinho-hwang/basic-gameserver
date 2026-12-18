@@ -1,4 +1,5 @@
 import net from 'node:net';
+import tls from 'node:tls';
 import crypto from 'node:crypto';
 import { encode, FrameDecoder } from './protocol.js';
 import { OthelloGame, BLACK, WHITE, opponentOf } from './othello.js';
@@ -290,6 +291,10 @@ export class OthelloServer {
    */
   /**
    * @param {number[]} [opts.aiThinkMs=[500,1300]] how long the AI "thinks" before each move (ms, min/max)
+   * @param {number} [opts.loginTimeoutMs=10000]  close connections that have not logged in after this long
+   * @param {number} [opts.maxConnectionsPerIp=50] simultaneous connections per IP (mobile carrier NAT shares IPs, so keep it generous)
+   * @param {number} [opts.maxMessagesPerSecond=30] messages per connection per second; above this the connection is cut
+   * @param {number} [opts.maxConnections=4000]  total connections (below the open-file limit of 4096)
    */
   constructor({
     log = console.log,
@@ -297,8 +302,16 @@ export class OthelloServer {
     reconnectSeconds = 30,
     adminPort = null,
     aiThinkMs = [500, 1300],
+    loginTimeoutMs = 10_000,
+    maxConnectionsPerIp = 50,
+    maxMessagesPerSecond = 30,
+    maxConnections = 4000,
   } = {}) {
     this.aiThinkMs = aiThinkMs;
+    this.loginTimeoutMs = loginTimeoutMs;
+    this.maxConnectionsPerIp = maxConnectionsPerIp;
+    this.maxMessagesPerSecond = maxMessagesPerSecond;
+    this.connectionsPerIp = new Map(); // ip -> number of connections
     this.log = log;
     this.startedAt = Date.now();
     this.adminPort = adminPort;
@@ -310,6 +323,32 @@ export class OthelloServer {
     this.rooms = new Map();
     this.waitingQuick = null; // 빠른 대전 대기 방
     this.server = net.createServer((socket) => this.onConnection(socket));
+    // Past the total limit Node refuses new connections itself (protects the process's open-file limit)
+    this.server.maxConnections = maxConnections;
+    this.maxConnections = maxConnections;
+    this.tlsServer = null;
+  }
+
+  /**
+   * Opens an encrypted (TLS) port as well. Same protocol and same game as the plain port; only the transport is encrypted.
+   * @param {{cert: string|Buffer, key: string|Buffer}} creds  PEM (cert is the server certificate followed by the intermediate chain)
+   */
+  async listenTls(port, host, creds) {
+    this.tlsServer = tls.createServer(
+      { ...creds, minVersion: 'TLSv1.2', handshakeTimeout: 10_000 },
+      (socket) => this.onConnection(socket),
+    );
+    this.tlsServer.maxConnections = this.maxConnections;
+    this.tlsServer.on('tlsClientError', (err, socket) => {
+      this.log(`[tls] handshake failed ${(socket.remoteAddress || '').replace(/^::ffff:/, '')} ${err.code ?? err.message}`);
+    });
+    await new Promise((resolve) => this.tlsServer.listen(port, host, resolve));
+    return this.tlsServer.address();
+  }
+
+  /** Swaps in a renewed certificate. Existing connections keep going; new connections get the new certificate. */
+  reloadTls(creds) {
+    this.tlsServer?.setSecureContext({ ...creds, minVersion: 'TLSv1.2' });
   }
 
   async listen(port = 9000, host = '0.0.0.0') {
@@ -343,6 +382,7 @@ export class OthelloServer {
     for (const s of this.sockets) s.destroy();
     const closing = [new Promise((resolve) => this.server.close(() => resolve()))];
     if (this.admin) closing.push(new Promise((resolve) => this.admin.close(() => resolve())));
+    if (this.tlsServer) closing.push(new Promise((resolve) => this.tlsServer.close(() => resolve())));
     return Promise.all(closing);
   }
 
@@ -382,11 +422,34 @@ export class OthelloServer {
   // ---------- 연결 ----------
 
   onConnection(socket) {
+    let conn = null;
+    socket.on('error', (err) => this.log(`[err] ${conn?.player?.name ?? '-'} ${err.message}`));
+    const ip = (socket.remoteAddress || '').replace(/^::ffff:/, '');
+
+    // Per-IP connection cap
+    const count = (this.connectionsPerIp.get(ip) ?? 0) + 1;
+    if (count > this.maxConnectionsPerIp) {
+      this.log(`[deny] ${ip} too many connections (${count - 1})`);
+      socket.end(encode({ type: 'error', code: 'TOO_MANY_CONNECTIONS', message: 'Too many connections' }));
+      socket.destroy();
+      return;
+    }
+    this.connectionsPerIp.set(ip, count);
+
     socket.setNoDelay(true);
     socket.setKeepAlive(true, 10_000);
     this.sockets.add(socket);
-    const conn = { socket, decoder: new FrameDecoder(), player: null };
-    this.log(`[conn] ${socket.remoteAddress}:${socket.remotePort}`);
+    conn = { socket, ip, decoder: new FrameDecoder(), player: null, windowStart: Date.now(), windowCount: 0 };
+    this.log(`[conn] ${ip}:${socket.remotePort}${socket.encrypted ? ' tls' : ''}`);
+
+    // Cut connections that have not logged in within the time limit
+    const loginTimer = setTimeout(() => {
+      if (!conn.player && !socket.destroyed) {
+        this.log(`[deny] ${ip} login timeout`);
+        socket.destroy();
+      }
+    }, this.loginTimeoutMs);
+    loginTimer.unref?.();
 
     let first = true;
     socket.on('data', (chunk) => {
@@ -405,14 +468,38 @@ export class OthelloServer {
         socket.destroy();
         return;
       }
-      for (const msg of messages) this.handle(conn, msg);
+      for (const msg of messages) {
+        if (socket.destroyed) return;
+        // Message rate limit (per connection, 1-second window)
+        const now = Date.now();
+        if (now - conn.windowStart >= 1000) {
+          conn.windowStart = now;
+          conn.windowCount = 0;
+        }
+        if (++conn.windowCount > this.maxMessagesPerSecond) {
+          this.log(`[deny] ${ip} ${conn.player?.name ?? '-'} too many messages`);
+          socket.end(encode({ type: 'error', code: 'RATE_LIMITED', message: 'Too many messages' }));
+          socket.destroy();
+          return;
+        }
+        try {
+          this.handle(conn, msg);
+        } catch (err) {
+          // A bug in handling one message must not take the whole server down
+          this.log(`[err] handler ${conn.player?.name ?? '-'} type=${String(msg?.type).slice(0, 30)} ${err.stack ?? err}`);
+          socket.write(encode({ type: 'error', code: 'INTERNAL', message: 'Server error' }));
+        }
+      }
     });
     socket.on('close', () => {
+      clearTimeout(loginTimer);
+      const n = (this.connectionsPerIp.get(ip) ?? 1) - 1;
+      if (n > 0) this.connectionsPerIp.set(ip, n);
+      else this.connectionsPerIp.delete(ip);
       this.sockets.delete(socket);
       // 이미 다른 소켓으로 재접속해서 갈아탔다면 무시
       if (conn.player && conn.player.socket === socket) this.onDisconnect(conn.player);
     });
-    socket.on('error', (err) => this.log(`[err] ${conn.player?.name ?? '-'} ${err.message}`));
   }
 
   onDisconnect(player) {
@@ -469,9 +556,10 @@ export class OthelloServer {
       conn.socket.write(encode({ type: 'error', code: 'NOT_LOGGED_IN', message: '먼저 login 하세요' }));
       return;
     }
-    const handler = this.handlers[msg.type];
-    if (!handler) {
-      player.error('UNKNOWN_TYPE', `알 수 없는 type: ${msg.type}`);
+    // Only the handlers defined here (so names like __proto__ or toString that come from Object.prototype are rejected)
+    const handler = Object.hasOwn(this.handlers, msg.type) ? this.handlers[msg.type] : null;
+    if (typeof handler !== 'function') {
+      player.error('UNKNOWN_TYPE', `알 수 없는 type: ${String(msg.type).slice(0, 30)}`);
       return;
     }
     handler.call(this, player, msg);
