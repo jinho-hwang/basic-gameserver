@@ -169,7 +169,8 @@ Error `code`s: `NOT_LOGGED_IN`, `ALREADY_LOGGED_IN`, `BAD_NAME`, `BAD_PACKET`, `
 - It searches with square weights (corners high, squares next to corners low) plus legal-move counts, using alpha-beta pruning. Lookahead: easy 1 move, normal 3, hard 5, and with 8 or fewer empty squares it searches to the end of the game.
 - It waits 0.5–1.3 seconds before each move. When asked for a rematch it accepts at once. While the opponent is disconnected it waits instead of moving.
 - AI rooms do not appear in the lobby room list. When the person leaves, the room is removed.
-- Client: the lobby "AI 대전" button plays the AI right away, and after **15 seconds** alone in a waiting room it offers "현재 대전상대가 없습니다. AI와 한판 하시겠습니까?"
+- In `game_start` and `player_joined`, the AI player carries `ai: true` and `level`.
+- Client: the lobby "AI 대전" button opens a difficulty picker (쉬움/보통/어려움; the last choice is remembered), and after **15 seconds** alone in a waiting room it offers the same picker with "현재 대전상대가 없습니다. AI와 한판 하시겠습니까?"
 
 ## Turn time limit
 

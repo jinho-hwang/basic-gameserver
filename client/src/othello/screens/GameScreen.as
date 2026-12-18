@@ -196,6 +196,7 @@ package othello.screens {
             myPanel.setNote(myColor == 1 ? "흑 · 선공" : "백 · 후공");
             oppPanel.setPlayer(oppName, 3 - myColor);
             oppIsAi = opp != null && opp.ai == true;
+            oppLevel = oppIsAi ? Main.levelLabel(opp.level) : "";
             oppPanel.setNote(oppNote());
             timeLimit = msg.timeLimit;
             playing = true;
@@ -341,9 +342,10 @@ package othello.screens {
         }
 
         private var oppIsAi:Boolean = false;
+        private var oppLevel:String = "";
 
         private function oppNote():String {
-            return (myColor == 1 ? "백 · 후공" : "흑 · 선공") + (oppIsAi ? " · AI" : "");
+            return (myColor == 1 ? "백 · 후공" : "흑 · 선공") + (oppIsAi ? " · AI " + oppLevel : "");
         }
 
         // ---------- 입력 ----------
@@ -419,9 +421,7 @@ package othello.screens {
             var waitingAlone:Boolean = !playing && myColor == 0 && !oppPresent;
             if (waitingAlone && !aiOffered && now - waitingSince >= AI_OFFER_MS) {
                 aiOffered = true;
-                app.confirm("현재 대전상대가 없습니다.\nAI와 한판 하시겠습니까?", function ():void {
-                    app.send({ type: "play_ai" });
-                }, "AI와 대전", "계속 기다리기");
+                app.chooseAiLevel("현재 대전상대가 없습니다.\nAI와 한판 하시겠습니까?", "계속 기다리기");
             }
 
             var status:String;

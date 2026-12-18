@@ -75,6 +75,7 @@ package {
         private var botMidShotDone:Boolean = false;
         private var botDropAt:int = 0; // 이 수만큼 진행되면 연결을 한 번 끊어 재접속을 시험한다
         private var botDropped:Boolean = false;
+        private var botLevel:String = null;
         private var botMode:String = "quick"; // quick | ai | wait(방을 만들고 AI 제안을 기다림)
 
         public function Main() {
@@ -337,6 +338,80 @@ package {
             }
         }
 
+        /** AI 난이도: 서버 값 → 화면 이름 */
+        public static const AI_LEVELS:Array = [
+            { id: "easy", label: "쉬움" },
+            { id: "normal", label: "보통" },
+            { id: "hard", label: "어려움" }
+        ];
+
+        public static function levelLabel(id:String):String {
+            for each (var l:Object in AI_LEVELS) if (l.id == id) return l.label;
+            return "";
+        }
+
+        /**
+         * AI 난이도를 고르는 창. 고르면 바로 AI 대전을 시작한다(play_ai).
+         * 마지막으로 고른 난이도를 기억해 강조해 둔다.
+         */
+        public function chooseAiLevel(text:String, cancelLabel:String = "취소"):void {
+            closeDialog();
+            dialog = new Sprite();
+            dimmer(dialog);
+            var px:Number = 80;
+            var py:Number = 420;
+            dialog.graphics.lineStyle(3, Theme.PANEL_LINE);
+            dialog.graphics.beginFill(Theme.PANEL);
+            dialog.graphics.drawRoundRect(px, py, 560, 440, 36, 36);
+            dialog.graphics.endFill();
+            var tf:TextField = Theme.text(text, 32, Theme.TEXT, false, 500, "center");
+            tf.x = px + 30;
+            tf.y = py + 46;
+            dialog.addChild(tf);
+            var sub:TextField = Theme.text("난이도를 고르세요", 26, Theme.SUB, false, 500, "center");
+            sub.x = px + 30;
+            sub.y = py + 150;
+            dialog.addChild(sub);
+
+            var last:String = botLevel || prefs.data.aiLevel || "normal";
+            var picked:Button = null;
+            for (var i:int = 0; i < AI_LEVELS.length; i++) {
+                var lv:Object = AI_LEVELS[i];
+                var b:Button = new Button(lv.label, 160, 96, startAi(lv.id),
+                    lv.id == last ? Theme.DANGER : 0x3E7D62, Theme.TEXT);
+                b.x = px + 30 + i * 170;
+                b.y = py + 200;
+                dialog.addChild(b);
+                if (lv.id == last) picked = b;
+            }
+            var cancel:Button = new Button(cancelLabel, 500, 84, closeDialog, 0x24493A, Theme.SUB);
+            cancel.x = px + 30;
+            cancel.y = py + 320;
+            dialog.addChild(cancel);
+            modalLayer.addChildAt(dialog, 0);
+
+            // 봇 모드: --level 로 준 난이도(없으면 보통)를 자동으로 누른다
+            if (bot && picked) {
+                var shown:Sprite = dialog;
+                setTimeout(function ():void {
+                    if (dialog != shown) return;
+                    if (botShot) saveShot(botShot.replace(/\.png$/i, "-dialog.png"));
+                    picked.press();
+                }, 800);
+            }
+        }
+
+        private function startAi(level:String):Function {
+            return function ():void {
+                closeDialog();
+                if (!bot) {
+                    prefs.data.aiLevel = level;
+                    prefs.flush();
+                }
+                send({ type: "play_ai", level: level });
+            };
+        }
+
         private function closeDialog():void {
             if (dialog) modalLayer.removeChild(dialog);
             dialog = null;
@@ -379,6 +454,7 @@ package {
                 botShot = opt.shot || null;
                 botDropAt = int(opt["drop-at"]);
                 botMode = opt.mode || "quick";
+                botLevel = opt.level || null;
                 LoginScreen(screen).fill(opt.bot, host + ":" + port);
                 LoginScreen(screen).submit();
             } else if (opt.host && screen is LoginScreen) {

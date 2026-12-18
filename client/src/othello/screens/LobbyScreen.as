@@ -41,7 +41,7 @@ package othello.screens {
             addChild(quickBtn);
 
             aiBtn = new Button("AI 대전", 210, 128, function ():void {
-                app.send({ type: "play_ai" });
+                app.chooseAiLevel("컴퓨터와 대전합니다");
             }, 0x5B9BD5, Theme.TEXT);
             aiBtn.x = 470;
             aiBtn.y = 150;

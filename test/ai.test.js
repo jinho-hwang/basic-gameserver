@@ -139,6 +139,23 @@ test('로비에서 AI 대전 → 끝까지 두기 → 재대국 → 나가면 �
   await server.close();
 });
 
+test('어려움 AI는 보통 AI보다 강하다', () => {
+  // 서로 흑백을 바꿔 가며 겨룬다(노이즈가 있어 매판 다르다)
+  let hardWins = 0;
+  const games = 10;
+  for (let g = 0; g < games; g++) {
+    const game = new OthelloGame();
+    const hardColor = g % 2 === 0 ? BLACK : WHITE;
+    while (!game.over) {
+      const level = game.turn === hardColor ? 'hard' : 'normal';
+      const mv = chooseMove(game.board, game.turn, level);
+      game.play(game.turn, mv[0], mv[1]);
+    }
+    if (game.winner() === hardColor) hardWins++;
+  }
+  assert.ok(hardWins >= 6, `hard won ${hardWins}/${games}`);
+});
+
 test('상대를 기다리는 방에 AI를 들인다', async () => {
   const { server, port } = await startServer();
   const a = await login(port, '대기');
@@ -148,6 +165,7 @@ test('상대를 기다리는 방에 AI를 들인다', async () => {
   const start = await a.next('game_start');
   assert.equal(start.roomId, joined.roomId);
   assert.equal(start.players.white.name, '컴퓨터');
+  assert.equal(start.players.white.level, 'easy');
 
   // 빠른 대전 대기열에서 빠졌으므로 다른 사람은 새 방을 받는다
   const b = await login(port, '늦게온사람');

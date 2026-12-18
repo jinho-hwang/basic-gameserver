@@ -75,7 +75,7 @@ class AiPlayer {
   }
 
   info() {
-    return { id: this.id, name: this.name, ai: true };
+    return { id: this.id, name: this.name, ai: true, level: this.level };
   }
 
   error() {}
