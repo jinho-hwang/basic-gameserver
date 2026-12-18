@@ -10,3 +10,8 @@ bin-debug/
 bin-release/
 *.swf
 *.air
+
+# Signing certificates and passwords
+client/certs/
+*.p12
+*.p12.password

@@ -4,6 +4,17 @@
     <filename>Othello</filename>
     <name>Othello</name>
     <versionNumber>0.1.0</versionNumber>
+    <versionLabel>0.1.0-demo</versionLabel>
+
+    <icon>
+        <image36x36>icons/icon36.png</image36x36>
+        <image48x48>icons/icon48.png</image48x48>
+        <image72x72>icons/icon72.png</image72x72>
+        <image96x96>icons/icon96.png</image96x96>
+        <image144x144>icons/icon144.png</image144x144>
+        <image192x192>icons/icon192.png</image192x192>
+        <image512x512>icons/icon512.png</image512x512>
+    </icon>
 
     <initialWindow>
         <content>Othello.swf</content>

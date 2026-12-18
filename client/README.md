@@ -31,16 +31,15 @@ The default server address is the Basic server, `117.52.74.208:9000` (`Main.DEFA
 ### Android APK
 
 ```powershell
-.\build.ps1 -Apk -Cert D:\keys\dev.p12 -StorePass <password>
+.\build.ps1 -Apk -Release
 ```
 
-Add `-Release` to bundle the runtime (captive runtime). To make a development certificate:
+The output is `bin\Othello.apk`, a release build (arm64) that connects to the Basic server by default.
 
-```powershell
-D:\SDK\AIR\AIRSDK_51.5.1\bin\adt.bat -certificate -cn OthelloDev 2048-RSA D:\keys\dev.p12 <password>
-```
-
-Change `<id>` in `Othello-app.xml` to the real package name.
+- **Signing:** without `-Cert` it signs with the demo self-signed certificate `certs\demo.p12`, whose password is in `certs\demo.p12.password`. The `certs` folder is in `.gitignore` and not committed. **An already installed app can only be updated with an APK signed by the same certificate, so do not lose this folder.** For store releases, make a separate certificate and pass it with `-Cert` and `-StorePass`.
+- **Architecture:** `-Arch armv8` by default (64-bit phones). Use `-Arch all` to include emulator support (the APK gets bigger).
+- **Install:** with a phone connected over USB debugging, run `D:\SDK\Android\platform-tools\adb.exe install -r bin\Othello.apk`. Or copy the file to the phone and install it there (allow installing from unknown sources).
+- The package name is `air.com.example.othello` (AIR adds `air.` to the front). Change `<id>` in `Othello-app.xml` for the real release.
 
 ## Layout
 
@@ -53,6 +52,7 @@ Change `<id>` in `Othello-app.xml` to the real package name.
 | `src/othello/screens/GameScreen.as` | Waiting room and game: board, turn timer, pass notices, result, rematch |
 | `src/othello/game/BoardView.as` | Board, legal-move hints, last-move marker, tap handling |
 | `src/othello/game/StoneView.as` | Place and flip animations |
+| `icons/` | App icons (36–512px) |
 | `src/othello/ui/*` | Colors, buttons, input fields |
 
 The server judges all rules. The client only draws the `board`, `legalMoves` and `flips` the server sends and forwards taps on legal squares.
