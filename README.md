@@ -95,6 +95,7 @@ Square / color values: `0` = empty, `1` = black, `2` = white. Black moves first.
 | `room_create` | `title?` | Creates a room and joins it → `room_joined` |
 | `room_join` | `roomId` | `room_joined`. The game starts as soon as a second player arrives |
 | `quick_match` | | Joins a waiting quick-match room, or creates one |
+| `play_ai` | `level?` (`easy`/`normal`/`hard`, default `normal`) | Play the computer. From the lobby it creates a new room; in a room where you wait alone, it brings the AI into that room |
 | `room_leave` | | `room_left`. Leaving mid-game counts as a resignation |
 | `move` | `x`, `y` | Places a stone |
 | `resign` | | Resigns |
@@ -114,7 +115,7 @@ Square / color values: `0` = empty, `1` = black, `2` = white. Black moves first.
 | `player_left` | `player`, `reason` (`leave`/`disconnect`) |
 | `player_disconnected` | `player`, `reconnectTimeLimit` (ms). The opponent dropped mid-game; the clock pauses |
 | `player_reconnected` | `player`, `turnTimeLeft`, `clockRunning`. The opponent is back; the clock runs again |
-| `game_start` | `roomId`, `players: {black, white}`, `timeLimit` (ms per move), + state fields |
+| `game_start` | `roomId`, `players: {black, white}` (`ai: true` if the opponent is the AI), `timeLimit` (ms per move), + state fields |
 | `moved` | `color`, `x`, `y`, `flips: [[x,y]...]`, `passed` (color that passed, or null), + state fields |
 | `game_over` | `winner` (1/2, 0 = draw), `winnerName`, `reason` (`normal`/`resign`/`disconnect`/`timeout`), `score` |
 | `rematch_requested` | `player` |
@@ -130,8 +131,16 @@ Square / color values: `0` = empty, `1` = black, `2` = white. Black moves first.
 The server handles passes on its own: when the opponent has no legal move, `moved.passed` holds the opponent's color and `turn` stays with the same player.
 
 Error `code`s: `NOT_LOGGED_IN`, `ALREADY_LOGGED_IN`, `BAD_NAME`, `BAD_PACKET`, `UNKNOWN_TYPE`,
-`BAD_TOKEN`, `ALREADY_IN_ROOM`, `NOT_IN_ROOM`, `NO_ROOM`, `ROOM_FULL`, `NO_GAME`, `NO_FINISHED_GAME`, `NO_OPPONENT`,
+`BAD_TOKEN`, `CANNOT_ADD_AI`, `ALREADY_IN_ROOM`, `NOT_IN_ROOM`, `NO_ROOM`, `ROOM_FULL`, `NO_GAME`, `NO_FINISHED_GAME`, `NO_OPPONENT`,
 `NOT_YOUR_TURN`, `OUT_OF_BOARD`, `OCCUPIED`, `ILLEGAL_MOVE`, `GAME_OVER`
+
+## AI opponent
+
+- The server runs the AI (`src/ai.js`) and puts it in the room as a player called "컴퓨터". To the client the opponent works like a person (`game_start`, `moved` and the other messages are the same).
+- It searches with square weights (corners high, squares next to corners low) plus legal-move counts, using alpha-beta pruning. Lookahead: easy 1 move, normal 3, hard 5, and with 8 or fewer empty squares it searches to the end of the game.
+- It waits 0.5–1.3 seconds before each move. When asked for a rematch it accepts at once. While the opponent is disconnected it waits instead of moving.
+- AI rooms do not appear in the lobby room list. When the person leaves, the room is removed.
+- Client: the lobby "AI 대전" button plays the AI right away, and after **15 seconds** alone in a waiting room it offers "현재 대전상대가 없습니다. AI와 한판 하시겠습니까?"
 
 ## Turn time limit
 

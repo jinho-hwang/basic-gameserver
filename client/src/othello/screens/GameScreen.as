@@ -15,6 +15,8 @@ package othello.screens {
     public class GameScreen extends Screen {
         private static const BOARD_SIZE:Number = 640;
         private static const BAR_Y:Number = 262;
+        /** 상대 없이 이만큼 기다리면 AI 대전을 제안한다 */
+        private static const AI_OFFER_MS:int = 15000;
 
         private var titleTf:TextField;
         private var oppPanel:PlayerPanel;
@@ -46,6 +48,9 @@ package othello.screens {
         private var oppPresent:Boolean = false;
         private var oppDisconnected:Boolean = false;
         private var oppGraceEnd:int = 0;
+
+        private var waitingSince:int = 0;
+        private var aiOffered:Boolean = false;
 
         private var flashText:String = null;
         private var flashUntil:int = 0;
@@ -167,6 +172,8 @@ package othello.screens {
             oppPanel.setActive(false);
             resignBtn.enabled = false;
             overlay.visible = false;
+            waitingSince = getTimer();
+            aiOffered = false;
             for each (var p:Object in room.players) {
                 if (p.id != app.playerId) playerJoined(p);
             }
@@ -188,7 +195,8 @@ package othello.screens {
             myPanel.setPlayer(me.name + " (나)", myColor);
             myPanel.setNote(myColor == 1 ? "흑 · 선공" : "백 · 후공");
             oppPanel.setPlayer(oppName, 3 - myColor);
-            oppPanel.setNote(myColor == 1 ? "백 · 후공" : "흑 · 선공");
+            oppIsAi = opp != null && opp.ai == true;
+            oppPanel.setNote(oppNote());
             timeLimit = msg.timeLimit;
             playing = true;
             oppPresent = opp != null;
@@ -328,8 +336,14 @@ package othello.screens {
             timeLeft = msg.turnTimeLeft;
             stampAt = getTimer();
             clockRunning = msg.clockRunning;
-            oppPanel.setNote(myColor == 1 ? "백 · 후공" : "흑 · 선공");
+            oppPanel.setNote(oppNote());
             flash(oppName + "님이 다시 접속했습니다", 2000);
+        }
+
+        private var oppIsAi:Boolean = false;
+
+        private function oppNote():String {
+            return (myColor == 1 ? "백 · 후공" : "흑 · 선공") + (oppIsAi ? " · AI" : "");
         }
 
         // ---------- 입력 ----------
@@ -401,9 +415,19 @@ package othello.screens {
                 setText(timerTf, "");
             }
 
+            // 상대 없이 오래 기다리면 AI 대전을 제안한다(한 번만)
+            var waitingAlone:Boolean = !playing && myColor == 0 && !oppPresent;
+            if (waitingAlone && !aiOffered && now - waitingSince >= AI_OFFER_MS) {
+                aiOffered = true;
+                app.confirm("현재 대전상대가 없습니다.\nAI와 한판 하시겠습니까?", function ():void {
+                    app.send({ type: "play_ai" });
+                }, "AI와 대전", "계속 기다리기");
+            }
+
             var status:String;
             if (flashText && now < flashUntil) status = flashText;
-            else if (!playing) status = myColor == 0 ? (oppPresent ? "곧 시작합니다" : "상대가 들어오면 바로 시작합니다") : "";
+            else if (waitingAlone) status = "상대를 기다리는 중... (" + int((now - waitingSince) / 1000) + "초)";
+            else if (!playing) status = myColor == 0 ? "곧 시작합니다" : "";
             else if (oppDisconnected) status = oppName + "님 재접속 대기 중 (" + Math.max(0, Math.ceil((oppGraceEnd - now) / 1000)) + "초)";
             else if (myTurn) status = "당신 차례입니다";
             else status = oppName + "님 차례입니다";

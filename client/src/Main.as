@@ -48,7 +48,8 @@ package {
             NOT_YOUR_TURN: "상대 차례입니다",
             ILLEGAL_MOVE: "둘 수 없는 자리입니다",
             OCCUPIED: "이미 돌이 있는 자리입니다",
-            NO_OPPONENT: "상대가 없습니다"
+            NO_OPPONENT: "상대가 없습니다",
+            CANNOT_ADD_AI: "지금은 AI와 대전할 수 없습니다"
         };
 
         public var client:OthelloClient = new OthelloClient();
@@ -72,6 +73,7 @@ package {
         private var botMidShotDone:Boolean = false;
         private var botDropAt:int = 0; // 이 수만큼 진행되면 연결을 한 번 끊어 재접속을 시험한다
         private var botDropped:Boolean = false;
+        private var botMode:String = "quick"; // quick | ai | wait(방을 만들고 AI 제안을 기다림)
 
         public function Main() {
             if (stage) init();
@@ -224,9 +226,11 @@ package {
                     showLobby();
                     break;
                 case "player_joined":
+                    closeDialog(); // 기다리던 중 AI 대전 제안창이 떠 있었다면 닫는다
                     if (game) game.playerJoined(m.player);
                     break;
                 case "game_start":
+                    closeDialog();
                     if (game) game.startGame(m);
                     break;
                 case "moved":
@@ -291,7 +295,7 @@ package {
             }, 2500);
         }
 
-        public function confirm(text:String, onYes:Function):void {
+        public function confirm(text:String, onYes:Function, yesLabel:String = "예", noLabel:String = "아니오"):void {
             closeDialog();
             dialog = new Sprite();
             dimmer(dialog);
@@ -305,18 +309,27 @@ package {
             tf.x = px + 30;
             tf.y = py + 50;
             dialog.addChild(tf);
-            var yes:Button = new Button("예", 240, 92, function ():void {
+            var yes:Button = new Button(yesLabel, 240, 92, function ():void {
                 closeDialog();
                 onYes();
             }, Theme.DANGER, Theme.TEXT);
             yes.x = px + 30;
             yes.y = py + 214;
             dialog.addChild(yes);
-            var no:Button = new Button("아니오", 240, 92, closeDialog, 0x3E7D62, Theme.TEXT);
+            var no:Button = new Button(noLabel, 240, 92, closeDialog, 0x3E7D62, Theme.TEXT);
             no.x = px + 290;
             no.y = py + 214;
             dialog.addChild(no);
             modalLayer.addChildAt(dialog, 0);
+            // 봇 모드에서는 확인창을 자동으로 수락한다
+            if (bot) {
+                var shown:Sprite = dialog;
+                setTimeout(function ():void {
+                    if (dialog != shown) return;
+                    if (botShot) saveShot(botShot.replace(/\.png$/i, "-dialog.png"));
+                    yes.press();
+                }, 800);
+            }
         }
 
         private function closeDialog():void {
@@ -360,6 +373,7 @@ package {
                 bot = true;
                 botShot = opt.shot || null;
                 botDropAt = int(opt["drop-at"]);
+                botMode = opt.mode || "quick";
                 LoginScreen(screen).fill(opt.bot, host + ":" + port);
                 LoginScreen(screen).submit();
             } else if (opt.host && screen is LoginScreen) {
@@ -372,7 +386,10 @@ package {
                 case "login_ok":
                     trace("[bot] login " + m.name);
                     setTimeout(function ():void {
-                        if (screen is LobbyScreen) LobbyScreen(screen).quickMatch();
+                        if (!(screen is LobbyScreen)) return;
+                        if (botMode == "ai") LobbyScreen(screen).aiMatch();
+                        else if (botMode == "wait") LobbyScreen(screen).createRoom();
+                        else LobbyScreen(screen).quickMatch();
                     }, 400);
                     break;
                 case "reconnect_ok":

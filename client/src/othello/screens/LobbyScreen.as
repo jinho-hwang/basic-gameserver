@@ -15,6 +15,8 @@ package othello.screens {
         private static const STATUS:Object = { waiting: "대기 중", full: "가득 참", playing: "대국 중" };
 
         private var quickBtn:Button;
+        private var aiBtn:Button;
+        private var createBtn:Button;
         private var list:Sprite = new Sprite();
         private var emptyTf:TextField;
         private var refreshTimer:Timer = new Timer(3000);
@@ -31,14 +33,21 @@ package othello.screens {
             me.y = 60;
             addChild(me);
 
-            quickBtn = new Button("빠른 대전", 640, 128, function ():void {
+            quickBtn = new Button("빠른 대전", 410, 128, function ():void {
                 app.send({ type: "quick_match" });
             });
             quickBtn.x = 40;
             quickBtn.y = 150;
             addChild(quickBtn);
 
-            var createBtn:Button = new Button("방 만들기", 310, 96, function ():void {
+            aiBtn = new Button("AI 대전", 210, 128, function ():void {
+                app.send({ type: "play_ai" });
+            }, 0x5B9BD5, Theme.TEXT);
+            aiBtn.x = 470;
+            aiBtn.y = 150;
+            addChild(aiBtn);
+
+            createBtn = new Button("방 만들기", 310, 96, function ():void {
                 app.send({ type: "room_create" });
             }, 0x3E7D62, Theme.TEXT);
             createBtn.x = 40;
@@ -72,6 +81,14 @@ package othello.screens {
         /** 자동 테스트용 */
         public function quickMatch():void {
             quickBtn.press();
+        }
+
+        public function aiMatch():void {
+            aiBtn.press();
+        }
+
+        public function createRoom():void {
+            createBtn.press();
         }
 
         private function refresh():void {

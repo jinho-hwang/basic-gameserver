@@ -2,6 +2,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { encode, FrameDecoder } from './protocol.js';
 import { OthelloGame, BLACK, WHITE, opponentOf } from './othello.js';
+import { chooseMove, LEVELS } from './ai.js';
 
 // Flash Player(브라우저)용 소켓 정책 요청. AIR 데스크톱/모바일은 보내지 않지만 들어오면 응답해 준다.
 const POLICY_REQUEST = '<policy-file-request/>';
@@ -50,6 +51,63 @@ class Player {
 
   info() {
     return { id: this.id, name: this.name };
+  }
+}
+
+/**
+ * Computer opponent. Has the same interface as Player (send/info/connected) and plays through the server's
+ * move handler like a person would. It looks at the game_start/moved messages it receives and moves on its turn.
+ */
+class AiPlayer {
+  constructor(server, level) {
+    this.id = nextPlayerId++;
+    this.isAi = true;
+    this.level = level;
+    this.name = '컴퓨터';
+    this.server = server;
+    this.room = null;
+    this.timer = null;
+  }
+
+  get connected() {
+    return true;
+  }
+
+  info() {
+    return { id: this.id, name: this.name, ai: true };
+  }
+
+  error() {}
+
+  send(type, data) {
+    if (type === 'game_start' || type === 'moved' || type === 'player_reconnected') {
+      this.think();
+    } else if (type === 'rematch_requested' && data.player.id !== this.id) {
+      // The person asked for a rematch: accept right away
+      setTimeout(() => {
+        if (this.room?.game?.over) this.server.handlers.rematch.call(this.server, this, {});
+      }, 300);
+    }
+  }
+
+  think() {
+    clearTimeout(this.timer);
+    const room = this.room;
+    if (!room?.playing || room.game.turn !== room.colors.get(this)) return;
+    this.timer = setTimeout(() => {
+      const r = this.room;
+      const color = r?.colors.get(this);
+      // While the opponent is disconnected, wait for them to come back (resumes on player_reconnected)
+      if (!r?.playing || r.game.turn !== color || !r.allConnected) return;
+      const m = chooseMove(r.game.board, color, this.level);
+      if (m) this.server.handlers.move.call(this.server, this, { x: m[0], y: m[1] });
+    }, this.server.aiThinkDelay());
+    this.timer.unref?.();
+  }
+
+  dispose() {
+    clearTimeout(this.timer);
+    this.room = null;
   }
 }
 
@@ -125,6 +183,7 @@ class Room {
       this.turnTimer = null;
       this.onTurnTimeout?.(this);
     }, this.turnRemaining);
+    this.turnTimer.unref?.(); // 게임 타이머는 프로세스를 붙잡지 않는다(서버 소켓이 붙잡는다)
   }
 
   pauseClock() {
@@ -229,7 +288,17 @@ export class OthelloServer {
    * @param {number} [opts.turnSeconds=30]      한 수당 제한시간
    * @param {number} [opts.reconnectSeconds=30] 대국 중 끊겼을 때 재접속을 기다리는 시간
    */
-  constructor({ log = console.log, turnSeconds = 30, reconnectSeconds = 30, adminPort = null } = {}) {
+  /**
+   * @param {number[]} [opts.aiThinkMs=[500,1300]] how long the AI "thinks" before each move (ms, min/max)
+   */
+  constructor({
+    log = console.log,
+    turnSeconds = 30,
+    reconnectSeconds = 30,
+    adminPort = null,
+    aiThinkMs = [500, 1300],
+  } = {}) {
+    this.aiThinkMs = aiThinkMs;
     this.log = log;
     this.startedAt = Date.now();
     this.adminPort = adminPort;
@@ -260,8 +329,16 @@ export class OthelloServer {
     return this.admin?.address() ?? null;
   }
 
+  aiThinkDelay() {
+    const [min, max] = this.aiThinkMs;
+    return min + Math.random() * (max - min);
+  }
+
   close() {
-    for (const room of this.rooms.values()) room.stopClock();
+    for (const room of this.rooms.values()) {
+      room.stopClock();
+      for (const p of room.players) if (p.isAi) p.dispose();
+    }
     for (const p of this.sessions.values()) clearTimeout(p.graceTimer);
     for (const s of this.sockets) s.destroy();
     const closing = [new Promise((resolve) => this.server.close(() => resolve()))];
@@ -353,6 +430,7 @@ export class OthelloServer {
         this.log(`[gone] #${player.id} ${player.name}`);
         this.dropPlayer(player, 'disconnect');
       }, this.reconnectMs);
+      player.graceTimer.unref?.();
     } else {
       this.dropPlayer(player, 'disconnect');
     }
@@ -454,7 +532,9 @@ export class OthelloServer {
 
   handlers = {
     room_list(player) {
-      player.send('room_list', { rooms: [...this.rooms.values()].map((r) => r.summary()) });
+      // AI rooms are private, so they are not listed
+      const rooms = [...this.rooms.values()].filter((r) => !r.players.some((p) => p.isAi));
+      player.send('room_list', { rooms: rooms.map((r) => r.summary()) });
     },
 
     room_create(player, { title }) {
@@ -482,6 +562,22 @@ export class OthelloServer {
         this.waitingQuick = room;
         this.joinRoom(player, room);
       }
+    },
+
+    /** Play the AI. From the lobby it creates a new room; in a room with no opponent yet, it brings the AI into that room. */
+    play_ai(player, { level }) {
+      level = Object.hasOwn(LEVELS, level) ? level : 'normal';
+      let room = player.room;
+      if (room) {
+        if (room.players.length !== 1 || room.playing) {
+          return player.error('CANNOT_ADD_AI', 'You can only play the AI in a room that is waiting for an opponent');
+        }
+      } else {
+        room = this.newRoom('AI 대전');
+        this.joinRoom(player, room);
+      }
+      if (this.waitingQuick === room) this.waitingQuick = null;
+      this.joinRoom(new AiPlayer(this, level), room);
     },
 
     room_leave(player) {
@@ -562,6 +658,12 @@ export class OthelloServer {
     room.rematch.clear();
     room.game = null;
     room.result = null;
+
+    // If only the AI is left, clear the room too
+    if (room.players.every((p) => p.isAi)) {
+      for (const p of room.players) p.dispose();
+      room.players = [];
+    }
 
     if (room.players.length === 0) {
       this.rooms.delete(room.id);

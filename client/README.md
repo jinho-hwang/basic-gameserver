@@ -67,5 +67,6 @@ adl Othello-app.xml bin -- --bot <name> --port 9000 --shot D:\out.png [--drop-at
 
 - `--shot`: also saves `-mid.png` at move 20
 - `--drop-at N`: drops the connection once after N moves, to test automatic reconnection
+- `--mode quick|ai|wait`: quick match (default) / lobby AI match / create a room and accept the AI offer after 15 seconds
 
 adl runs only one instance per app ID. For two bots, copy `Othello-app.xml`, change its `<id>`, and use the copy for the second one.
