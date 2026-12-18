@@ -1,0 +1,493 @@
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { encode, FrameDecoder } from './protocol.js';
+import { OthelloGame, BLACK, WHITE, opponentOf } from './othello.js';
+
+// Flash Player(브라우저)용 소켓 정책 요청. AIR 데스크톱/모바일은 보내지 않지만 들어오면 응답해 준다.
+const POLICY_REQUEST = '<policy-file-request/>';
+const POLICY_XML =
+  '<?xml version="1.0"?><cross-domain-policy>' +
+  '<allow-access-from domain="*" to-ports="*"/></cross-domain-policy>\0';
+
+const colorName = (c) => (c === BLACK ? 'black' : c === WHITE ? 'white' : 'draw');
+
+let nextPlayerId = 1;
+let nextRoomId = 1;
+
+/**
+ * 로그인한 사용자. 소켓이 끊겨도 대국 중이면 유예시간 동안 살아 있고,
+ * 같은 token으로 reconnect 하면 새 소켓이 이 객체에 다시 붙는다.
+ */
+class Player {
+  constructor(name) {
+    this.id = nextPlayerId++;
+    this.name = name;
+    this.token = crypto.randomBytes(16).toString('hex');
+    this.socket = null;
+    this.room = null;
+    this.graceTimer = null; // 재접속 유예 타이머
+  }
+
+  get connected() {
+    return !!this.socket && !this.socket.destroyed;
+  }
+
+  send(type, data = {}) {
+    if (this.connected) this.socket.write(encode({ type, ...data }));
+  }
+
+  error(code, message) {
+    this.send('error', { code, message });
+  }
+
+  info() {
+    return { id: this.id, name: this.name };
+  }
+}
+
+class Room {
+  constructor(id, title, turnMs) {
+    this.id = id;
+    this.title = title;
+    this.turnMs = turnMs;
+    this.players = []; // 최대 2명
+    this.colors = new Map(); // player -> BLACK/WHITE
+    this.game = null;
+    this.result = null; // 마지막 game_over 데이터
+    this.rematch = new Set();
+
+    // 착수 시계: 두 사람이 모두 접속해 있을 때만 흐른다
+    this.turnTimer = null;
+    this.turnDeadline = 0; // 시계가 흐르는 중일 때 마감 시각(ms)
+    this.turnRemaining = 0; // 시계가 멈춰 있을 때 남은 시간(ms)
+    this.onTurnTimeout = null; // 서버가 채워 넣는다
+  }
+
+  get playing() {
+    return !!this.game && !this.game.over;
+  }
+
+  get status() {
+    if (this.playing) return 'playing';
+    return this.players.length >= 2 ? 'full' : 'waiting';
+  }
+
+  summary() {
+    return {
+      roomId: this.id,
+      title: this.title,
+      status: this.status,
+      players: this.players.map((p) => ({ ...p.info(), connected: p.connected })),
+    };
+  }
+
+  broadcast(type, data) {
+    for (const p of this.players) p.send(type, data);
+  }
+
+  playerOf(color) {
+    for (const [p, c] of this.colors) if (c === color) return p;
+    return null;
+  }
+
+  // ---------- 착수 시계 ----------
+
+  get allConnected() {
+    return this.players.length === 2 && this.players.every((p) => p.connected);
+  }
+
+  turnTimeLeft() {
+    if (!this.playing) return 0;
+    if (this.turnTimer) return Math.max(0, this.turnDeadline - Date.now());
+    return this.turnRemaining;
+  }
+
+  /** 새 턴 시작: 남은 시간을 가득 채우고, 둘 다 접속 중이면 시계를 돌린다. */
+  resetClock() {
+    this.stopClock();
+    this.turnRemaining = this.turnMs;
+    this.resumeClock();
+  }
+
+  resumeClock() {
+    if (this.turnTimer || !this.playing || !this.allConnected) return;
+    this.turnDeadline = Date.now() + this.turnRemaining;
+    this.turnTimer = setTimeout(() => {
+      this.turnTimer = null;
+      this.onTurnTimeout?.(this);
+    }, this.turnRemaining);
+  }
+
+  pauseClock() {
+    if (!this.turnTimer) return;
+    this.turnRemaining = Math.max(0, this.turnDeadline - Date.now());
+    clearTimeout(this.turnTimer);
+    this.turnTimer = null;
+  }
+
+  stopClock() {
+    clearTimeout(this.turnTimer);
+    this.turnTimer = null;
+  }
+
+  // ---------- 상태 ----------
+
+  stateFor(player) {
+    const g = this.game;
+    return {
+      board: g.board,
+      turn: g.over ? 0 : g.turn,
+      yourColor: this.colors.get(player),
+      legalMoves: !g.over && this.colors.get(player) === g.turn ? g.legalMoves() : [],
+      score: g.score(),
+      lastMove: g.lastMove,
+      turnTimeLeft: this.turnTimeLeft(), // ms. 상대가 끊겨서 시계가 멈춰 있으면 줄지 않는다
+      clockRunning: !!this.turnTimer,
+    };
+  }
+
+  /** 2명이 모이면 대국 시작. swap=true면 흑백을 바꾼다(재대국). */
+  start(swap = false) {
+    const [a, b] = this.players;
+    if (swap && this.colors.size === 2) {
+      const ca = this.colors.get(a);
+      this.colors.set(a, opponentOf(ca));
+      this.colors.set(b, ca);
+    } else {
+      // 먼저 들어온 사람이 흑
+      this.colors.set(a, BLACK);
+      this.colors.set(b, WHITE);
+    }
+    this.game = new OthelloGame();
+    this.result = null;
+    this.rematch.clear();
+    this.resetClock();
+    const players = {
+      black: this.playerOf(BLACK).info(),
+      white: this.playerOf(WHITE).info(),
+    };
+    for (const p of this.players) {
+      p.send('game_start', { roomId: this.id, players, timeLimit: this.turnMs, ...this.stateFor(p) });
+    }
+  }
+
+  finish(winnerColor, reason) {
+    this.stopClock();
+    this.game.over = true;
+    this.result = {
+      winner: winnerColor, // 1=흑, 2=백, 0=무승부
+      winnerName: colorName(winnerColor),
+      reason, // 'normal' | 'resign' | 'disconnect' | 'timeout'
+      score: this.game.score(),
+    };
+    this.broadcast('game_over', this.result);
+  }
+}
+
+export class OthelloServer {
+  /**
+   * @param {object} opts
+   * @param {number} [opts.turnSeconds=30]      한 수당 제한시간
+   * @param {number} [opts.reconnectSeconds=30] 대국 중 끊겼을 때 재접속을 기다리는 시간
+   */
+  constructor({ log = console.log, turnSeconds = 30, reconnectSeconds = 30 } = {}) {
+    this.log = log;
+    this.turnMs = Math.round(turnSeconds * 1000);
+    this.reconnectMs = Math.round(reconnectSeconds * 1000);
+    this.sockets = new Set();
+    this.sessions = new Map(); // token -> Player
+    this.rooms = new Map();
+    this.waitingQuick = null; // 빠른 대전 대기 방
+    this.server = net.createServer((socket) => this.onConnection(socket));
+  }
+
+  listen(port = 9000, host = '0.0.0.0') {
+    return new Promise((resolve) => {
+      this.server.listen(port, host, () => resolve(this.server.address()));
+    });
+  }
+
+  close() {
+    for (const room of this.rooms.values()) room.stopClock();
+    for (const p of this.sessions.values()) clearTimeout(p.graceTimer);
+    for (const s of this.sockets) s.destroy();
+    return new Promise((resolve) => this.server.close(() => resolve()));
+  }
+
+  newRoom(title) {
+    const room = new Room(nextRoomId++, title, this.turnMs);
+    room.onTurnTimeout = (r) => {
+      this.log(`[timeout] room ${r.id}`);
+      r.finish(opponentOf(r.game.turn), 'timeout');
+    };
+    this.rooms.set(room.id, room);
+    return room;
+  }
+
+  // ---------- 연결 ----------
+
+  onConnection(socket) {
+    socket.setNoDelay(true);
+    socket.setKeepAlive(true, 10_000);
+    this.sockets.add(socket);
+    const conn = { socket, decoder: new FrameDecoder(), player: null };
+    this.log(`[conn] ${socket.remoteAddress}:${socket.remotePort}`);
+
+    let first = true;
+    socket.on('data', (chunk) => {
+      if (first) {
+        first = false;
+        if (chunk.toString('utf8', 0, POLICY_REQUEST.length) === POLICY_REQUEST) {
+          socket.end(POLICY_XML);
+          return;
+        }
+      }
+      let messages;
+      try {
+        messages = conn.decoder.push(chunk);
+      } catch {
+        socket.write(encode({ type: 'error', code: 'BAD_PACKET', message: 'JSON 파싱 실패' }));
+        socket.destroy();
+        return;
+      }
+      for (const msg of messages) this.handle(conn, msg);
+    });
+    socket.on('close', () => {
+      this.sockets.delete(socket);
+      // 이미 다른 소켓으로 재접속해서 갈아탔다면 무시
+      if (conn.player && conn.player.socket === socket) this.onDisconnect(conn.player);
+    });
+    socket.on('error', (err) => this.log(`[err] ${conn.player?.name ?? '-'} ${err.message}`));
+  }
+
+  onDisconnect(player) {
+    player.socket = null;
+    const room = player.room;
+    this.log(`[disc] #${player.id} ${player.name}`);
+
+    if (room?.playing) {
+      // 대국 중이면 바로 기권시키지 않고 재접속을 기다린다
+      room.pauseClock();
+      room.broadcast('player_disconnected', { player: player.info(), reconnectTimeLimit: this.reconnectMs });
+      player.graceTimer = setTimeout(() => {
+        player.graceTimer = null;
+        this.log(`[gone] #${player.id} ${player.name}`);
+        this.dropPlayer(player, 'disconnect');
+      }, this.reconnectMs);
+    } else {
+      this.dropPlayer(player, 'disconnect');
+    }
+  }
+
+  /** 세션을 완전히 끝낸다(재접속 불가). */
+  dropPlayer(player, reason) {
+    clearTimeout(player.graceTimer);
+    player.graceTimer = null;
+    this.sessions.delete(player.token);
+    this.leaveRoom(player, reason);
+  }
+
+  // ---------- 메시지 처리 ----------
+
+  handle(conn, msg) {
+    if (!msg || typeof msg.type !== 'string') {
+      conn.socket.write(encode({ type: 'error', code: 'BAD_PACKET', message: 'type 필드가 없습니다' }));
+      return;
+    }
+    if (msg.type === 'ping') {
+      conn.socket.write(encode({ type: 'pong', t: msg.t }));
+      return;
+    }
+    if (msg.type === 'login' || msg.type === 'reconnect') {
+      if (conn.player) {
+        conn.socket.write(encode({ type: 'error', code: 'ALREADY_LOGGED_IN', message: '이미 로그인했습니다' }));
+        return;
+      }
+      if (msg.type === 'login') this.login(conn, msg);
+      else this.reconnect(conn, msg);
+      return;
+    }
+    const player = conn.player;
+    if (!player) {
+      conn.socket.write(encode({ type: 'error', code: 'NOT_LOGGED_IN', message: '먼저 login 하세요' }));
+      return;
+    }
+    const handler = this.handlers[msg.type];
+    if (!handler) {
+      player.error('UNKNOWN_TYPE', `알 수 없는 type: ${msg.type}`);
+      return;
+    }
+    handler.call(this, player, msg);
+  }
+
+  login(conn, { name }) {
+    name = typeof name === 'string' ? name.trim().slice(0, 20) : '';
+    if (!name) {
+      conn.socket.write(encode({ type: 'error', code: 'BAD_NAME', message: '이름이 비어 있습니다' }));
+      return;
+    }
+    const player = new Player(name);
+    player.socket = conn.socket;
+    conn.player = player;
+    this.sessions.set(player.token, player);
+    player.send('login_ok', { playerId: player.id, name, token: player.token });
+  }
+
+  reconnect(conn, { token }) {
+    const player = typeof token === 'string' ? this.sessions.get(token) : null;
+    if (!player) {
+      conn.socket.write(
+        encode({ type: 'error', code: 'BAD_TOKEN', message: '만료되었거나 없는 세션입니다. 다시 login 하세요' }),
+      );
+      return;
+    }
+    // 서버가 아직 끊김을 모르는 이전 소켓이 있으면 정리(새 소켓이 우선)
+    const old = player.socket;
+    clearTimeout(player.graceTimer);
+    player.graceTimer = null;
+    player.socket = conn.socket;
+    conn.player = player;
+    if (old && old !== conn.socket) old.destroy();
+    this.log(`[reconn] #${player.id} ${player.name}`);
+
+    const room = player.room;
+    const data = { playerId: player.id, name: player.name, token: player.token, room: null };
+    if (room) {
+      room.resumeClock();
+      data.room = room.summary();
+      if (room.game) {
+        const p = { black: room.playerOf(BLACK)?.info(), white: room.playerOf(WHITE)?.info() };
+        data.game = { players: p, timeLimit: room.turnMs, result: room.result, ...room.stateFor(player) };
+      }
+      for (const other of room.players) {
+        if (other !== player) {
+          other.send('player_reconnected', {
+            player: player.info(),
+            turnTimeLeft: room.turnTimeLeft(),
+            clockRunning: !!room.turnTimer,
+          });
+        }
+      }
+    }
+    player.send('reconnect_ok', data);
+  }
+
+  handlers = {
+    room_list(player) {
+      player.send('room_list', { rooms: [...this.rooms.values()].map((r) => r.summary()) });
+    },
+
+    room_create(player, { title }) {
+      if (player.room) return player.error('ALREADY_IN_ROOM', '이미 방에 있습니다');
+      title = typeof title === 'string' && title.trim() ? title.trim().slice(0, 30) : `${player.name}의 방`;
+      this.joinRoom(player, this.newRoom(title));
+    },
+
+    room_join(player, { roomId }) {
+      if (player.room) return player.error('ALREADY_IN_ROOM', '이미 방에 있습니다');
+      const room = this.rooms.get(roomId);
+      if (!room) return player.error('NO_ROOM', '방이 없습니다');
+      if (room.players.length >= 2) return player.error('ROOM_FULL', '방이 가득 찼습니다');
+      this.joinRoom(player, room);
+    },
+
+    quick_match(player) {
+      if (player.room) return player.error('ALREADY_IN_ROOM', '이미 방에 있습니다');
+      const w = this.waitingQuick;
+      if (w && this.rooms.has(w.id) && w.players.length === 1) {
+        this.waitingQuick = null;
+        this.joinRoom(player, w);
+      } else {
+        const room = this.newRoom('빠른 대전');
+        this.waitingQuick = room;
+        this.joinRoom(player, room);
+      }
+    },
+
+    room_leave(player) {
+      if (!player.room) return player.error('NOT_IN_ROOM', '방에 있지 않습니다');
+      this.leaveRoom(player, 'leave');
+      player.send('room_left', {});
+    },
+
+    move(player, { x, y }) {
+      const room = player.room;
+      if (!room || !room.game) return player.error('NO_GAME', '진행 중인 대국이 없습니다');
+      const color = room.colors.get(player);
+      const result = room.game.play(color, x, y);
+      if (!result.ok) return player.error(result.reason, '둘 수 없는 자리입니다');
+
+      if (!result.over) room.resetClock(); // 다음 턴 시계 (상대가 끊겨 있으면 멈춘 채로 가득 참)
+      for (const p of room.players) {
+        p.send('moved', {
+          color,
+          x,
+          y,
+          flips: result.flips,
+          passed: result.passed, // 패스한 색(1/2) 또는 null
+          ...room.stateFor(p),
+        });
+      }
+      if (result.over) room.finish(room.game.winner(), 'normal');
+    },
+
+    resign(player) {
+      const room = player.room;
+      if (!room?.playing) return player.error('NO_GAME', '진행 중인 대국이 없습니다');
+      room.finish(opponentOf(room.colors.get(player)), 'resign');
+    },
+
+    rematch(player) {
+      const room = player.room;
+      if (!room || !room.game || !room.game.over) return player.error('NO_FINISHED_GAME', '끝난 대국이 없습니다');
+      if (room.players.length < 2) return player.error('NO_OPPONENT', '상대가 없습니다');
+      room.rematch.add(player);
+      if (room.rematch.size === 2) room.start(true);
+      else room.broadcast('rematch_requested', { player: player.info() });
+    },
+
+    chat(player, { text }) {
+      if (!player.room) return player.error('NOT_IN_ROOM', '방에 있지 않습니다');
+      text = typeof text === 'string' ? text.slice(0, 200) : '';
+      if (!text) return;
+      player.room.broadcast('chat', { from: player.info(), text });
+    },
+  };
+
+  // ---------- 방 입퇴장 ----------
+
+  joinRoom(player, room) {
+    room.players.push(player);
+    player.room = room;
+    player.send('room_joined', room.summary());
+    for (const p of room.players) if (p !== player) p.send('player_joined', { player: player.info() });
+    if (room.players.length === 2) room.start();
+  }
+
+  leaveRoom(player, reason) {
+    const room = player.room;
+    if (!room) return;
+    player.room = null;
+
+    // 대국 중 이탈 = 패배
+    if (room.playing && room.colors.has(player)) {
+      room.finish(opponentOf(room.colors.get(player)), reason === 'disconnect' ? 'disconnect' : 'resign');
+    }
+
+    room.stopClock();
+    room.players = room.players.filter((p) => p !== player);
+    room.colors.delete(player);
+    room.rematch.clear();
+    room.game = null;
+    room.result = null;
+
+    if (room.players.length === 0) {
+      this.rooms.delete(room.id);
+      if (this.waitingQuick === room) this.waitingQuick = null;
+    } else {
+      room.broadcast('player_left', { player: player.info(), reason });
+      // 남은 사람이 끊긴 채 유예 중이라면, 더 기다릴 대국이 없으므로 바로 정리
+      for (const p of room.players) if (!p.connected) this.dropPlayer(p, 'disconnect');
+    }
+  }
+}

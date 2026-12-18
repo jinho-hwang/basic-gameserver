@@ -1,0 +1,114 @@
+# Othello Server
+
+An Othello (Reversi) server that Adobe AIR clients reach over TCP (`flash.net.Socket`).
+It needs Node.js 20 or newer and has no external dependencies.
+
+```powershell
+npm start            # port 9000, 30s per move, 30s to reconnect
+npm test
+```
+
+Environment variables: `PORT`, `HOST`, `TURN_SECONDS` (time limit per move), `RECONNECT_SECONDS` (how long to wait for a player who drops mid-game).
+
+```powershell
+$env:TURN_SECONDS=20; npm start
+```
+
+## Layout
+
+| File | Role |
+|---|---|
+| `src/othello.js` | Game rules (legal moves, flips, passes, end of game) |
+| `src/protocol.js` | Packet framing |
+| `src/server.js` | Connections, lobby, rooms, games |
+| `src/index.js` | Entry point |
+| `client-as3/` | Example AIR (AS3) client classes |
+
+## Packet format
+
+```
+[uint16 big-endian length][UTF-8 JSON]
+```
+
+This matches AS3's `socket.writeUTF()` / `readUTF()` exactly.
+Every message is a JSON object with a `type` field.
+
+Coordinates: `x` = column (0–7, left to right), `y` = row (0–7, top to bottom). `board[y][x]`.
+Square / color values: `0` = empty, `1` = black, `2` = white. Black moves first.
+
+## Client → server
+
+| type | Fields | Notes |
+|---|---|---|
+| `login` | `name` | Must come first. Answered with `login_ok` (includes `token`) |
+| `reconnect` | `token` | Instead of `login` after a dropped connection. Answered with `reconnect_ok` or `error BAD_TOKEN` |
+| `room_list` | | `room_list` |
+| `room_create` | `title?` | Creates a room and joins it → `room_joined` |
+| `room_join` | `roomId` | `room_joined`. The game starts as soon as a second player arrives |
+| `quick_match` | | Joins a waiting quick-match room, or creates one |
+| `room_leave` | | `room_left`. Leaving mid-game counts as a resignation |
+| `move` | `x`, `y` | Places a stone |
+| `resign` | | Resigns |
+| `rematch` | | After a game ends, starts a new one (colors swapped) once both players send it |
+| `chat` | `text` | In-room chat |
+| `ping` | `t?` | `pong` (echoes `t`) |
+
+## Server → client
+
+| type | Fields |
+|---|---|
+| `login_ok` | `playerId`, `name`, `token` |
+| `reconnect_ok` | `playerId`, `name`, `token`, `room` (null if not in a room), `game?` (`players`, `timeLimit`, `result`, + state fields) |
+| `room_list` | `rooms: [{roomId, title, status, players}]` (status: `waiting`/`full`/`playing`) |
+| `room_joined` | `roomId`, `title`, `status`, `players` |
+| `player_joined` | `player: {id, name}` |
+| `player_left` | `player`, `reason` (`leave`/`disconnect`) |
+| `player_disconnected` | `player`, `reconnectTimeLimit` (ms). The opponent dropped mid-game; the clock pauses |
+| `player_reconnected` | `player`, `turnTimeLeft`, `clockRunning`. The opponent is back; the clock runs again |
+| `game_start` | `roomId`, `players: {black, white}`, `timeLimit` (ms per move), + state fields |
+| `moved` | `color`, `x`, `y`, `flips: [[x,y]...]`, `passed` (color that passed, or null), + state fields |
+| `game_over` | `winner` (1/2, 0 = draw), `winnerName`, `reason` (`normal`/`resign`/`disconnect`/`timeout`), `score` |
+| `rematch_requested` | `player` |
+| `chat` | `from: {id, name}`, `text` |
+| `error` | `code`, `message` |
+| `pong` | `t` |
+
+**State fields** (included in `game_start` and `moved`, built per recipient):
+`board` (8×8), `turn` (whose turn: 1/2, 0 when the game is over), `yourColor`,
+`legalMoves` (squares this recipient can play now; empty if it is not their turn), `score: {black, white}`, `lastMove`,
+`turnTimeLeft` (ms left on the current turn), `clockRunning` (false while the clock is paused because the opponent dropped)
+
+The server handles passes on its own: when the opponent has no legal move, `moved.passed` holds the opponent's color and `turn` stays with the same player.
+
+Error `code`s: `NOT_LOGGED_IN`, `ALREADY_LOGGED_IN`, `BAD_NAME`, `BAD_PACKET`, `UNKNOWN_TYPE`,
+`BAD_TOKEN`, `ALREADY_IN_ROOM`, `NOT_IN_ROOM`, `NO_ROOM`, `ROOM_FULL`, `NO_GAME`, `NO_FINISHED_GAME`, `NO_OPPONENT`,
+`NOT_YOUR_TURN`, `OUT_OF_BOARD`, `OCCUPIED`, `ILLEGAL_MOVE`, `GAME_OVER`
+
+## Turn time limit
+
+- Every move gets `timeLimit` (default 30s). When it runs out, the player whose turn it is loses (`game_over reason: "timeout"`).
+- The clock resets to full after each move (and after a pass).
+- The server's timer is the authority. Clients count down from `turnTimeLeft` for display only.
+
+## Reconnection
+
+1. Keep the `token` from `login_ok`.
+2. If the connection drops mid-game, the server does not end the game right away. It tells the opponent with `player_disconnected` and **pauses the clock**.
+3. Within `RECONNECT_SECONDS`, open a new connection and send `{type:"reconnect", token}` to get `reconnect_ok` with the current board, whose turn it is and the time left.
+4. If the player does not come back in time, they lose with `game_over reason: "disconnect"` and the token stops working.
+5. Dropping while not in a game (lobby, waiting room) ends the session immediately. `reconnect` then returns `BAD_TOKEN`, so start again from `login`.
+6. If the server has not yet noticed the old connection dropped, a `reconnect` on a new connection still works: the old connection is closed.
+
+`client-as3/OthelloClient.as` does this automatically (retries every 2 seconds, up to 15 times).
+
+## Example flow
+
+```
+A → login {name:"A"}            ← login_ok
+A → quick_match                 ← room_joined (waiting)
+B → login, quick_match          ← A,B: game_start (A=black, B=white)
+A → move {x:3,y:2}              ← A,B: moved
+(B drops)                       ← A: player_disconnected
+B → reconnect {token}           ← B: reconnect_ok, A: player_reconnected
+...                             ← A,B: game_over
+```

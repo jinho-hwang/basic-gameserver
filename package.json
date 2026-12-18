@@ -1,0 +1,14 @@
+{
+  "name": "othello-server",
+  "version": "0.1.0",
+  "description": "Othello (Reversi) network game server over TCP, for an Adobe AIR client",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
