@@ -32,11 +32,14 @@ package {
      * 화면은 720x1280 기준으로 만들고, 실제 화면 크기에 맞춰 비율을 유지한 채 확대/축소한다.
      *
      * 자동 테스트(봇) 모드: adl 실행 시 인자로
-     *   -- --bot 이름 --host 127.0.0.1 --port 9000 --shot D:\out.png
+     *   -- --bot 이름 [--host 117.52.74.208] [--port 9000] --shot D:\out.png
      * 를 주면 자동으로 접속 → 빠른 대전 → 무작위로 둔 뒤, 화면을 PNG로 저장하고 종료한다.
      */
     [SWF(width="720", height="1280", frameRate="60", backgroundColor="#12261E")]
     public class Main extends Sprite {
+        /** 기본 접속 서버(Basic 서버). 로그인 화면에서 바꿀 수 있다. */
+        public static const DEFAULT_SERVER:String = "117.52.74.208:9000";
+
         private static const ERRORS:Object = {
             BAD_NAME: "닉네임을 입력하세요",
             ROOM_FULL: "방이 가득 찼습니다",
@@ -124,7 +127,7 @@ package {
         }
 
         private function showLogin(status:String):void {
-            setScreen(new LoginScreen(this, prefs.data.name || "", prefs.data.server || "127.0.0.1:9000", status));
+            setScreen(new LoginScreen(this, prefs.data.name || "", prefs.data.server || DEFAULT_SERVER, status));
         }
 
         private function showLobby():void {
@@ -351,8 +354,8 @@ package {
                 var a:String = args[i];
                 if (a.indexOf("--") == 0) opt[a.substring(2)] = args[i + 1];
             }
-            var host:String = opt.host || "127.0.0.1";
-            var port:String = opt.port || "9000";
+            var host:String = opt.host || DEFAULT_SERVER.split(":")[0];
+            var port:String = opt.port || DEFAULT_SERVER.split(":")[1];
             if (opt.bot && screen is LoginScreen) {
                 bot = true;
                 botShot = opt.shot || null;

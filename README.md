@@ -22,7 +22,32 @@ $env:TURN_SECONDS=20; npm start
 | `src/protocol.js` | Packet framing |
 | `src/server.js` | Connections, lobby, rooms, games |
 | `src/index.js` | Entry point |
+| `deploy/` | Deploy to the Basic server (`deploy.sh`) and start/stop it on the server (`run.sh`) |
 | `client/` | AIR (AS3) game client. See [client/README.md](client/README.md) |
+
+## Deployment (Basic server)
+
+It runs on `117.52.74.208:9000`. From Git Bash on this PC:
+
+```bash
+./deploy/deploy.sh
+```
+
+This runs the tests, uploads `package.json`, `src/` and `deploy/run.sh` to `~/othello-server` on the server, and restarts it.
+
+| Item | Location / setting |
+|---|---|
+| Account / key | `basic` / `~/.ssh/basic_deploy` (override with `DEPLOY_HOST`, `DEPLOY_KEY`) |
+| Node | `~/.local/node` (v22, CentOS 7 compatible `glibc-217` build, no sudo needed) |
+| Log | `~/othello-server/logs/server.log` (copied to `.1` and truncated past 10MB) |
+| Auto start | crontab: `@reboot` on reboot, and every minute it restarts a dead process |
+| Manual control | `~/othello-server/deploy/run.sh restart` / `stop` |
+
+To watch the log:
+
+```bash
+ssh -i ~/.ssh/basic_deploy basic@117.52.74.208 tail -f othello-server/logs/server.log
+```
 
 ## Packet format
 

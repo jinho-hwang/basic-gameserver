@@ -70,7 +70,7 @@ package othello.screens {
                 setStatus("닉네임을 입력하세요", true);
                 return;
             }
-            var server:String = trim(serverIn.value) || "127.0.0.1:9000";
+            var server:String = trim(serverIn.value) || Main.DEFAULT_SERVER;
             var host:String = server;
             var port:int = 9000;
             var i:int = server.lastIndexOf(":");

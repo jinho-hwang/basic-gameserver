@@ -16,17 +16,17 @@ If yours are elsewhere, pass `-AirSdk` and `-JavaHome`.
 .\build.ps1
 ```
 
-This compiles and opens a desktop window. Start the server first (`npm start` in the parent folder).
+This compiles and opens a desktop window, which connects to the Basic server by default.
 
 ```powershell
 .\build.ps1 -NoRun
 ```
 
 ```powershell
-.\build.ps1 -AppArgs "--host","192.168.0.10","--port","9000"
+.\build.ps1 -AppArgs "--host","127.0.0.1","--port","9000"   # point at a local server
 ```
 
-On Android, `127.0.0.1` is the device itself. Enter the PC's internal IP in the server address field (use `10.0.2.2` on the emulator).
+The default server address is the Basic server, `117.52.74.208:9000` (`Main.DEFAULT_SERVER`). To test against a server on this PC, change it on the login screen to `127.0.0.1:9000` (`10.0.2.2:9000` on the Android emulator).
 
 ### Android APK
 
